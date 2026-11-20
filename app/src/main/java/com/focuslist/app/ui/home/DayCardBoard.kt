@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -1742,30 +1743,35 @@ private fun Modifier.glassCard(
     cornerDp: Dp
 ): Modifier = drawBehind {
     val corner = CornerRadius(cornerDp.toPx(), cornerDp.toPx())
-    // 底色压暗：白字要显眼，玻璃感靠光影而不是把颜色冲白
-    val top = Color(base.red * 0.70f, base.green * 0.70f, base.blue * 0.70f)
-    val bottom = Color(deep.red * 0.62f, deep.green * 0.62f, deep.blue * 0.62f)
+    // 底色提鲜艳：提高饱和度与亮度，白字仍然压得住
+    // 鲜艳但不发白：底色略压、白雾与高光都收着用，保证白字对比
+    val top = vibrantColor(base).let {
+        Color(it.red * 0.92f, it.green * 0.92f, it.blue * 0.92f)
+    }
+    val bottom = vibrantColor(base).let {
+        Color(it.red * 0.74f, it.green * 0.74f, it.blue * 0.74f)
+    }
     drawRoundRect(
         brush = Brush.verticalGradient(
-            listOf(top.copy(alpha = 0.93f), bottom.copy(alpha = 0.87f))
+            listOf(top.copy(alpha = 0.95f), bottom.copy(alpha = 0.90f))
         ),
         cornerRadius = corner
     )
     drawRoundRect(
         brush = Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.10f),
-                Color.White.copy(alpha = 0.01f),
-                Color.Black.copy(alpha = 0.28f)
+                Color.White.copy(alpha = 0.07f),
+                Color.White.copy(alpha = 0.0f),
+                Color.Black.copy(alpha = 0.20f)
             )
         ),
         cornerRadius = corner
     )
     drawRoundRect(
         brush = Brush.radialGradient(
-            colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
+            colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
             center = Offset(size.width * 0.12f, -size.height * 0.08f),
-            radius = size.maxDimension * 0.8f
+            radius = size.maxDimension * 0.72f
         ),
         cornerRadius = corner
     )
@@ -2004,4 +2010,18 @@ private fun legacyRows(code: Int): Int = when (code) {
     4 -> 3
     5 -> 1
     else -> 2
+}
+
+/**
+ * 提升颜色的鲜艳度：饱和度 +35%、亮度 +10%，保持色相不变。
+ *
+ * @param color 原始计划色
+ * @return 更鲜艳的颜色
+ */
+private fun vibrantColor(color: Color): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(color.toArgb(), hsv)
+    hsv[1] = (hsv[1] * 1.35f).coerceAtMost(1f)
+    hsv[2] = (hsv[2] * 1.10f).coerceAtMost(1f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
 }
