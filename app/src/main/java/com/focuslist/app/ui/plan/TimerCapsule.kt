@@ -1,4 +1,4 @@
-package com.focuslist.app.ui.plan
+﻿package com.focuslist.app.ui.plan
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -9,6 +9,11 @@ import android.graphics.PixelFormat
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.view.ViewGroup
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -68,6 +73,8 @@ class TimerCapsule(private val context: Context) {
         val progressColorHex: String = "#4772FA",
         /** 进度条不透明度百分比（10-100） */
         val progressAlphaPercent: Int = 100,
+        /** 是否在胶囊右侧显示小桌宠 */
+        val showPet: Boolean = true,
         /** 持久化的 X 坐标（px）；-1 表示默认顶部居中 */
         val xPx: Int = -1,
         /** 持久化的 Y 坐标（px）；-1 表示默认顶部居中 */
@@ -80,7 +87,9 @@ class TimerCapsule(private val context: Context) {
     /** 主线程 Handler：悬浮窗操作必须在带 Looper 的线程执行 */
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var root: LinearLayout? = null
+    private var root: View? = null
+    private var content: LinearLayout? = null
+    private var petView: ImageView? = null
     private var params: WindowManager.LayoutParams? = null
 
     /** 行视图持有者（与 Entry 一一对应） */
@@ -197,7 +206,8 @@ class TimerCapsule(private val context: Context) {
             previous.textColorHex != current.textColorHex ||
             previous.textAlphaPercent != current.textAlphaPercent ||
             previous.progressColorHex != current.progressColorHex ||
-            previous.progressAlphaPercent != current.progressAlphaPercent
+            previous.progressAlphaPercent != current.progressAlphaPercent ||
+            previous.showPet != current.showPet
     }
 
     /**
@@ -206,8 +216,8 @@ class TimerCapsule(private val context: Context) {
      * @param view 胶囊根视图
      * @param config 新配置
      */
-    private fun applyStyle(view: LinearLayout, config: Config) {
-        view.background = buildBackground(config)
+    private fun applyStyle(view: View, config: Config) {
+        content?.background = buildBackground(config)
         rows.forEach { it.applyStyle(config) }
     }
 
@@ -217,10 +227,10 @@ class TimerCapsule(private val context: Context) {
      * @param view 胶囊根视图
      * @param config 新配置
      */
-    private fun applyWindowSize(view: LinearLayout, config: Config) {
+    private fun applyWindowSize(view: View, config: Config) {
         val lp = params ?: return
         val target = if (config.widthDp > 0) {
-            dp(config.widthDp)
+            dp(config.widthDp) + petExtraWidth(config.showPet)
         } else {
             WindowManager.LayoutParams.WRAP_CONTENT
         }
@@ -283,25 +293,83 @@ class TimerCapsule(private val context: Context) {
      * @param config 外观配置
      * @return 根布局
      */
-    private fun buildView(rowCount: Int, config: Config): LinearLayout {
+    private fun buildView(rowCount: Int, config: Config): View {
         rows = mutableListOf()
-        return LinearLayout(context).apply {
+        petView = null
+        val frame = FrameLayout(context)
+        val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(7), dp(12), dp(8))
+            // 右侧给桌宠多留 48dp，避免文字压到它
+            setPadding(
+                dp(12),
+                dp(7),
+                dp(12) + if (config.showPet) dp(48) else 0,
+                dp(8)
+            )
             background = buildBackground(config)
-            attachDrag(this)
-            setOnClickListener {
-                try {
-                    context.startActivity(
-                        Intent(context, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    )
-                } catch (_: Exception) {
-                    // 无权限启动时忽略
-                }
-            }
             addRows(rowCount, config)
         }
+        frame.addView(
+            container,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        if (config.showPet) {
+            val pet = createPetView()
+            petView = pet
+            frame.addView(
+                pet,
+                FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL)
+                    .apply { rightMargin = dp(4) }
+            )
+        }
+        content = container
+        attachDrag(frame)
+        frame.setOnClickListener {
+            try {
+                context.startActivity(
+                    Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
+            } catch (_: Exception) {
+                // 无权限启动时忽略
+            }
+        }
+        return frame
+    }
+
+    /**
+     * 胶囊右侧桌宠的额外宽度（dp 换算成 px）。
+     *
+     * @param showPet 是否显示
+     * @return 像素宽度
+     */
+    private fun petExtraWidth(showPet: Boolean): Int = if (showPet) dp(48) else 0
+
+    /**
+     * 创建 44dp 的小桌宠：直接用系统的 animated WebP 解码，按目标尺寸缩小省内存。
+     *
+     * @return ImageView；系统不支持时返回空视图
+     */
+    private fun createPetView(): ImageView {
+        val size = dp(44)
+        val image = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                val source = ImageDecoder.createSource(context.assets, "dafeiyu/working.webp")
+                ImageDecoder.decodeDrawable(source) { decoder, _, _ ->
+                    decoder.setTargetSize(size, size)
+                }
+            }.onSuccess { drawable ->
+                image.setImageDrawable(drawable)
+                (drawable as? AnimatedImageDrawable)?.start()
+            }
+        }
+        return image
     }
 
     /**
@@ -461,7 +529,7 @@ class TimerCapsule(private val context: Context) {
             } else {
                 // 固定宽度时顶部居中；自适应宽度先靠左，测量完成后再居中
                 posX = if (config.widthDp > 0) {
-                    ((screenWidth() - dp(config.widthDp)) / 2).coerceAtLeast(0)
+                    ((screenWidth() - dp(config.widthDp) - petExtraWidth(config.showPet)) / 2).coerceAtLeast(0)
                 } else {
                     dp(16)
                 }
@@ -476,7 +544,7 @@ class TimerCapsule(private val context: Context) {
             WindowManager.LayoutParams.TYPE_PHONE
         }
         return WindowManager.LayoutParams(
-            if (config.widthDp > 0) dp(config.widthDp) else WindowManager.LayoutParams.WRAP_CONTENT,
+            if (config.widthDp > 0) dp(config.widthDp) + petExtraWidth(config.showPet) else WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or

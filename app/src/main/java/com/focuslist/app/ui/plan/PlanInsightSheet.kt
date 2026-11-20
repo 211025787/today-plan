@@ -1,4 +1,4 @@
-package com.focuslist.app.ui.plan
+﻿package com.focuslist.app.ui.plan
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,11 +28,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.PlanLogEntity
 import com.focuslist.app.data.repo.PlanRepository
+import com.focuslist.app.data.prefs.SettingsStore
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.DateUtils
@@ -57,9 +60,11 @@ import com.focuslist.app.util.PlanInsights
 import com.focuslist.app.util.PlanPace
 import com.focuslist.app.util.PlanPaces
 import com.focuslist.app.util.PlanSchedule
+import com.focuslist.app.util.PlanCoach
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** 计划有效期展示格式 */
@@ -115,6 +120,7 @@ fun PlanInsightSheet(
     plan: PlanEntity,
     todaySeconds: Long,
     repository: PlanRepository,
+    settingsStore: SettingsStore,
     onDismiss: () -> Unit,
     onTodayMinutesChange: (Int) -> Unit = {},
     actions: List<PlanSheetAction> = emptyList(),
@@ -155,6 +161,15 @@ fun PlanInsightSheet(
             today = today
         )
     }
+    // 教练建议：回看最近一周执行情况，给出加减量/休息建议
+    val scope = rememberCoroutineScope()
+    val weekKey = remember(today) { PlanCoach.weekStart(today) }
+    var coachDismissed by remember(plan.id) { mutableStateOf(false) }
+    LaunchedEffect(plan.id, plan.dailyGoalMinutes, plan.weekdaysMask, plan.dayRule, logs) {
+        coachDismissed = settingsStore.isPlanCoachDismissed(plan.id, weekKey)
+    }
+    val coach = remember(plan, logs, today) { PlanCoach.suggest(plan, today, logs) }
+
     // 整体节奏：把「时间过了多少」与「目标完成多少」放在一起比
     val pace = remember(daily, plan.dailyGoalMinutes, plan.startDate, plan.endDate, shownSeconds, today) {
         PlanPaces.of(
@@ -179,6 +194,24 @@ fun PlanInsightSheet(
         ) {
             PlanHeader(plan = plan, color = planColor)
             PlanActions(actions = actions, hint = hint)
+            if (coach != null && !coachDismissed) {
+                CoachCard(
+                    suggestion = coach,
+                    color = planColor,
+                    onApply = {
+                        val updated = plan.copy(
+                            dailyGoalMinutes = coach.newMinutes ?: plan.dailyGoalMinutes,
+                            weekdaysMask = coach.newMask ?: plan.weekdaysMask,
+                            dayRule = coach.newRule ?: plan.dayRule
+                        )
+                        scope.launch { repository.save(updated) }
+                    },
+                    onDismiss = {
+                        coachDismissed = true
+                        scope.launch { settingsStore.dismissPlanCoach(plan.id, weekKey) }
+                    }
+                )
+            }
             PaceBlock(pace = pace, color = planColor)
             insight.today?.let { point ->
                 TodayProgress(
@@ -695,4 +728,45 @@ private fun StatDivider() {
             .height(26.dp)
             .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     )
+}
+
+/**
+ * 教练建议卡：回看一周后给出的调整建议。
+ *
+ * @param suggestion 建议内容
+ * @param color 计划主题色
+ * @param onApply 应用建议
+ * @param onDismiss 本周忽略
+ */
+@Composable
+private fun CoachCard(
+    suggestion: PlanCoach.Suggestion,
+    color: Color,
+    onApply: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("🌱 教练建议", style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = suggestion.headline,
+                style = MaterialTheme.typography.bodyMedium,
+                color = color,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Text(
+                text = suggestion.detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+            ) {
+                TextButton(onClick = onDismiss) { Text("本周忽略") }
+                TextButton(onClick = onApply) { Text(suggestion.actionLabel) }
+            }
+        }
+    }
 }

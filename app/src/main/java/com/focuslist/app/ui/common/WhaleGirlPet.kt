@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,6 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
+import com.focuslist.app.timer.TimerPhase
+import com.focuslist.app.timer.TimerStateHolder
+import com.focuslist.app.ui.plan.PlanTimerHolder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -86,7 +90,14 @@ private enum class PetAnim(val file: String, val loop: Boolean, val durationMs: 
     DRAGGING_RELEASE("dragging_release.webp", loop = false, durationMs = 2_058),
     EAT_TOKEN("eat_token.webp", loop = false, durationMs = 10_122),
     IDLE_STRETCH("idle_stretch.webp", loop = false, durationMs = 10_122),
-    IDLE_YAWN("idle_yawn.webp", loop = false, durationMs = 10_122)
+    IDLE_YAWN("idle_yawn.webp", loop = false, durationMs = 10_122),
+    WAITING("waiting.webp", loop = true, durationMs = 0),
+    THINKING("thinking.webp", loop = true, durationMs = 0),
+    WORKING("working.webp", loop = true, durationMs = 0),
+    WORKING_SEARCH("working_search.webp", loop = true, durationMs = 0),
+    WORKING_COMMAND("working_command.webp", loop = true, durationMs = 0),
+    SUCCESS("success.webp", loop = false, durationMs = 10_122),
+    ERROR("error.webp", loop = false, durationMs = 4_956)
 }
 
 /** 点击区域，与 dafeiyu-web 的 hit() 一致：左右 16% 是尾巴，上方 48% 是头。 */
@@ -124,6 +135,12 @@ fun WhaleGirlPet(
     var offset by remember { mutableStateOf(Offset.Zero) }
     var dragging by remember { mutableStateOf(false) }
     var lastAct by remember { mutableLongStateOf(0L) }
+    // 跟随番茄状态：专注中 / 暂停等待 / 空闲
+    val timerState by TimerStateHolder.state.collectAsState()
+    // 计划秒表也驱动桌宠：卡片页开始/暂停时不用额外调用
+    val planTimers by PlanTimerHolder.timers.collectAsState()
+    val planRunning = planTimers.values.any { it.running }
+    val planPaused = planTimers.values.any { !it.running }
 
     val imageView = remember {
         ImageView(context).apply {
@@ -158,6 +175,32 @@ fun WhaleGirlPet(
         if (current.loop) return@LaunchedEffect
         delay(current.durationMs)
         if (anim == current) anim = PetAnim.IDLE
+    }
+
+    // 状态联动：专注中播放 working，暂停播放 waiting，结束回 idle
+    LaunchedEffect(timerState.phase, timerState.running, planRunning, planPaused, dragging, anim) {
+        if (dragging) return@LaunchedEffect
+        // 一次性动画（摸头/成功等）播放中不打断
+        if (!anim.loop) return@LaunchedEffect
+        val next = when {
+            (timerState.phase == TimerPhase.WORK && timerState.running) || planRunning -> PetAnim.WORKING
+            timerState.phase != TimerPhase.IDLE || planPaused -> PetAnim.WAITING
+            else -> PetAnim.IDLE
+        }
+        if (anim != next) play(next)
+    }
+
+    // 番茄完成 / 中断的情绪反馈
+    LaunchedEffect(Unit) {
+        PetReaction.events.collect { event ->
+            when (event) {
+                PetReaction.SUCCESS -> play(PetAnim.SUCCESS, "干得漂亮！")
+                PetReaction.ERROR -> play(PetAnim.ERROR, "呜…下次再来")
+                PetReaction.START -> showBubble("冲呀！")
+                PetReaction.PAUSE -> showBubble("先歇一会儿～")
+                PetReaction.DELETE -> play(PetAnim.ERROR, "诶？计划没了…")
+            }
+        }
     }
 
     // 空闲小动作：25-45 秒随机一次

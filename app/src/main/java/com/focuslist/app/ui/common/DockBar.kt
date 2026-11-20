@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,8 +51,8 @@ data class DockItem(val route: String, val label: String, val icon: ImageVector)
  */
 @Composable
 fun GlassDockBar(items: List<DockItem>, currentRoute: String?, onSelect: (DockItem) -> Unit) {
-    // 桌宠是独立浮层；它离原位越远，Dock 右侧留白越小，胶囊会自然铺开、图标居中
-    var petOffset by remember { mutableStateOf(Offset.Zero) }
+    // 桌宠是独立浮层；读取它离原位的距离，决定 Dock 胶囊往中间挪多少
+    val petOffset by PetDragState.offset.collectAsState()
     val density = LocalDensity.current
     val awayDp = with(density) {
         maxOf((-petOffset.x).coerceAtLeast(0f), (-petOffset.y).coerceAtLeast(0f)).toDp()
@@ -111,14 +112,6 @@ fun GlassDockBar(items: List<DockItem>, currentRoute: String?, onSelect: (DockIt
                 }
             }
         }
-
-        // 桌宠浮层：贴右下角，可自由拖动，不影响 Dock 布局
-        WhaleGirlPet(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .size(PET_SIZE),
-            onOffsetChange = { petOffset = it }
-        )
     }
 }
 

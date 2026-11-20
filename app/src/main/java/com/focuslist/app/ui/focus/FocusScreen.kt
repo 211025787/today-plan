@@ -1,4 +1,8 @@
 ﻿package com.focuslist.app.ui.focus
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -405,6 +409,9 @@ fun FocusScreen(container: AppContainer, onOpenStats: () -> Unit = {}) {
                             }
                         },
                         onOpenTonePicker = { showTonePicker = true },
+            onUpdateDnd = { enabled ->
+                scope.launch { container.settingsStore.updateDndDuringFocus(enabled) }
+            },
                         onUpdateClip = { startMs, endMs, durationMs ->
                             scope.launch {
                                 container.settingsStore.updateFocusAlertClip(startMs, endMs, durationMs)
@@ -438,6 +445,7 @@ private fun FocusSettingsContent(
     onUpdateDurations: (Int, Int, Int, Int) -> Unit,
     onUpdateSwitches: (Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onOpenTonePicker: () -> Unit,
+    onUpdateDnd: (Boolean) -> Unit,
     onUpdateClip: (Int, Int, Int) -> Unit,
     onUpdateAlertDurations: (Int, Int) -> Unit
 ) {
@@ -572,6 +580,27 @@ private fun FocusSettingsContent(
             ) { checked ->
                 onUpdateSwitches(settings.autoStartBreak, settings.autoStartNextPomo, settings.soundEnabled, settings.vibrateEnabled, checked)
             }
+
+            Text("专注辅助", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val dndGranted = notificationManager.isNotificationPolicyAccessGranted
+            FocusSwitchRow(
+                label = "专注时自动勿扰",
+                description = if (dndGranted) {
+                    "进入专注后自动切到勿扰，休息或结束时恢复"
+                } else {
+                    "需要系统「勿扰」权限，点开关会跳到授权页"
+                },
+                checked = settings.dndDuringFocus
+            ) { enabled ->
+                if (enabled && !dndGranted) {
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    }
+                } else {
+                    onUpdateDnd(enabled)
+                }
+            }
         }
 }
 
@@ -695,9 +724,24 @@ private fun ReminderToggle(onIcon: String, offIcon: String, label: String, check
  * @param onChange 变更回调
  */
 @Composable
-private fun FocusSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun FocusSwitchRow(
+    label: String,
+    checked: Boolean,
+    description: String? = null,
+    onChange: (Boolean) -> Unit
+) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            if (!description.isNullOrBlank()) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }

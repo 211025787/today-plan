@@ -1,6 +1,10 @@
 ﻿package com.focuslist.app.timer
 
 import android.app.Service
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
@@ -10,8 +14,10 @@ import com.focuslist.app.data.local.entity.FocusRecordEntity
 import com.focuslist.app.notify.Notifier
 import com.focuslist.app.notify.TimerActions
 import com.focuslist.app.ui.common.AlertPlayer
+import com.focuslist.app.ui.common.PetReaction
 import com.focuslist.app.ui.plan.PlanTimerHolder
 import com.focuslist.app.util.DateUtils
+import com.focuslist.app.util.PetGrowth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,6 +39,19 @@ class FocusTimerService : Service() {
 
     /** 秒级滴答任务 */
     private var tickJob: Job? = null
+
+    /** 是否已经把系统切到勿扰（避免误恢复用户自己的勿扰状态） */
+    private var dndActive = false
+
+    /** 亮屏解锁监听：专注期间统计被打断次数 */
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val state = TimerStateHolder.current()
+            if (state.phase == TimerPhase.WORK && state.running) {
+                FocusInterruptionTracker.onUnlock()
+            }
+        }
+    }
 
     /** 当前阶段起点时间戳（用于落库） */
     private var phaseStartAt: Long = 0L
@@ -57,6 +76,13 @@ class FocusTimerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? {
         return null
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        runCatching {
+            registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -146,6 +172,10 @@ class FocusTimerService : Service() {
         }
         serviceScope.launch {
             val settings = container.settingsStore.settings.first()
+            FocusInterruptionTracker.reset()
+            if (settings.dndDuringFocus) {
+                enableDnd()
+            }
             // 番茄总时长：绑定计划时取计划剩余（目标-已落库-未落库段），<=0 时用目标开新一轮
             val totalSec = when {
                 currentPlanId != null -> {
@@ -267,6 +297,7 @@ class FocusTimerService : Service() {
     private fun stopPhase(interrupted: Boolean) {
         val current = TimerStateHolder.current()
         if (interrupted && current.phase == TimerPhase.WORK) {
+            PetReaction.error()
             val elapsed = (current.totalSec - current.remainSec).toInt()
             if (elapsed > 0) {
                 serviceScope.launch {
@@ -329,6 +360,12 @@ class FocusTimerService : Service() {
                     )
                 )
                 finished.taskId?.let { container.taskRepository.incPomo(it) }
+                // 完成番茄给桌宠加经验：基础 10 点 + 每 5 分钟 2 点
+                PetGrowth.addXp(
+                    this@FocusTimerService,
+                    PetGrowth.xpForPomodoro((finished.totalSec / 60).toInt())
+                )
+                PetReaction.success()
                 // 番茄联动计划：PlanTimerHolder 已实时累加，此处暂停保留未落库段
                 currentPlanId?.let {
                     PlanTimerHolder.pause(it)
@@ -359,7 +396,9 @@ class FocusTimerService : Service() {
                 TimerPhase.WORK -> {
                     notifier.showTimerFinished(
                         title = "番茄完成",
-                        text = "休息一下，喝口水吧",
+                        text = "休息一下，喝口水吧" + FocusInterruptionTracker.unlockCount().let {
+                            if (it > 0) " · 本轮解锁 $it 次" else ""
+                        },
                         primary = TimerActions.PRIMARY_BREAK,
                         taskId = finished.taskId ?: 0L,
                         taskTitle = finished.taskTitle.orEmpty(),
@@ -411,6 +450,7 @@ class FocusTimerService : Service() {
      * @param prev 上一阶段状态（保留任务信息）
      */
     private fun startBreak(phase: TimerPhase, shortMin: Int, longMin: Int, cyclePomos: Int, prev: TimerUiState) {
+        restoreDnd()
         val totalSec = (if (phase == TimerPhase.LONG_BREAK) longMin else shortMin) * 60L
         phaseStartAt = System.currentTimeMillis()
         pausedAtMs = 0L
@@ -454,6 +494,7 @@ class FocusTimerService : Service() {
      * @param cyclePomos 连续番茄数
      */
     private fun idleWithCycle(cyclePomos: Int) {
+        restoreDnd()
         tickJob?.cancel()
         TimerStateHolder.set(TimerUiState(cyclePomos = cyclePomos))
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -527,7 +568,34 @@ class FocusTimerService : Service() {
 
     override fun onDestroy() {
         tickJob?.cancel()
+        runCatching { unregisterReceiver(unlockReceiver) }
+        restoreDnd()
         super.onDestroy()
+    }
+
+    /**
+     * 专注开始时如果用户开启「专注勿扰」且系统已授权，就切到仅优先提醒。
+     */
+    private fun enableDnd() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (!manager.isNotificationPolicyAccessGranted) return
+        runCatching {
+            manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+            dndActive = true
+        }
+    }
+
+    /**
+     * 结束专注 / 休息 / 服务销毁时恢复系统原有的勿扰状态。
+     */
+    private fun restoreDnd() {
+        if (!dndActive) return
+        runCatching {
+            getSystemService(NotificationManager::class.java)
+                ?.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        }
+        dndActive = false
     }
 
     companion object {

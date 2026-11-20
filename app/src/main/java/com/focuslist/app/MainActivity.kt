@@ -19,6 +19,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -59,6 +63,8 @@ import com.focuslist.app.ui.common.DayDetailState
 import com.focuslist.app.ui.common.DockItem
 import com.focuslist.app.ui.common.GlassBackground
 import com.focuslist.app.ui.common.GlassDockBar
+import com.focuslist.app.ui.common.WhaleGirlPet
+import com.focuslist.app.ui.common.PetDragState
 import com.focuslist.app.ui.focus.FocusScreen
 import com.focuslist.app.ui.home.CalendarHomeScreen
 import com.focuslist.app.ui.note.NoteScreen
@@ -503,6 +509,18 @@ fun AppScaffold(container: AppContainer, startRoute: String) {
                             restoreState = true
                         }
                     }
+                )
+            }
+
+            // 桌宠独立于 Dock 常驻：Dock 收起 / 展开都不影响它，也不会闪一下
+            if (currentRoute in mainRoutes) {
+                WhaleGirlPet(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 8.dp)
+                        .size(140.dp),
+                    onOffsetChange = { PetDragState.update(it) }
                 )
             }
         }

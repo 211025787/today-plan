@@ -42,6 +42,17 @@ import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.DateUtils
 import com.focuslist.app.util.PlanSchedule
 import com.focuslist.app.util.PlanTemplate
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.LocalContext
 import com.focuslist.app.util.PlanTemplates
 import com.focuslist.app.util.QuickPlanDraft
 import com.focuslist.app.util.QuickPlanParser
@@ -82,7 +93,18 @@ fun QuickPlanSheet(
     onRemember: (PlanTemplate) -> Unit = {},
     onDeleteTemplate: (PlanTemplate) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
+    val voiceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { input = it }
+        }
+    }
     val today = remember { DateUtils.startOfDay(System.currentTimeMillis()) }
     val draft = remember(input) { QuickPlanParser.parse(input, today) }
     val colorHex = remember(draft.title) {
@@ -135,7 +157,25 @@ fun QuickPlanSheet(
                 keyboardActions = KeyboardActions(
                     onDone = { if (draft.hasTitle()) commit(draft, colorHex) }
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    IconButton(onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                            )
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "说出计划，如：每天读书 30 分钟")
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                            .onFailure {
+                                Toast.makeText(context, "没有可用的语音识别", Toast.LENGTH_SHORT).show()
+                            }
+                    }) {
+                        Icon(Icons.Default.Mic, contentDescription = "语音输入")
+                    }
+                }
             )
 
             // 实时预览：所见即所得

@@ -14,6 +14,7 @@ import com.focuslist.app.ui.plan.PlanTimerEntry
 import com.focuslist.app.ui.plan.PlanTimerHolder
 import com.focuslist.app.ui.plan.PlanTimerService
 import com.focuslist.app.util.DateUtils
+import com.focuslist.app.ui.common.PetReaction
 import com.focuslist.app.util.DayRule
 import com.focuslist.app.util.PlanSchedule
 import com.focuslist.app.util.WeekdayMask
@@ -454,8 +455,10 @@ class HomeViewModel(
     fun toggleTimer(planId: Long) {
         val running = PlanTimerHolder.toggle(planId)
         if (running) {
+            PetReaction.start()
             PlanTimerService.ensureStarted(appContext)
         } else {
+            PetReaction.pause()
             // 暂停后若没有任何运行中的计时，通知可保持（显示已暂停）但无需重启服务
             PlanTimerService.requestUpdate(appContext)
         }
@@ -573,6 +576,7 @@ class HomeViewModel(
      * @param planId 计划 ID
      */
     fun deletePlan(planId: Long) {
+        PetReaction.deleted()
         PlanTimerHolder.remove(planId)
         PlanTimerHolder.persist(appContext)
         selectedPlanIds.value = selectedPlanIds.value - planId
@@ -646,6 +650,7 @@ class HomeViewModel(
             return
         }
         ids.forEach { PlanTimerHolder.remove(it) }
+        PetReaction.deleted()
         PlanTimerHolder.persist(appContext)
         selectedPlanIds.value = emptySet()
         viewModelScope.launch {
@@ -671,6 +676,7 @@ class HomeViewModel(
         if (planIds.isEmpty()) {
             return
         }
+        PetReaction.deleted()
         viewModelScope.launch {
             val today = DateUtils.startOfDay(System.currentTimeMillis())
             planIds.forEach { id ->

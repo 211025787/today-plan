@@ -143,6 +143,7 @@ import com.focuslist.app.util.DayWrapScript
 import com.focuslist.app.util.DayWraps
 import com.focuslist.app.util.Ics
 import com.focuslist.app.util.IcsPlan
+import com.focuslist.app.ui.plan.PlanColorPool
 import com.focuslist.app.util.NowAdvice
 import com.focuslist.app.util.NowKind
 import com.focuslist.app.util.NowPlan
@@ -401,6 +402,43 @@ fun CalendarHomeScreen(
         }
     }
 
+    // 从系统日历导入：读取 .ics 文件，把每条日程落成一天到多天的计划
+    val icsImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = runCatching {
+                    appContext.contentResolver.openInputStream(uri)
+                        ?.bufferedReader()
+                        ?.use { it.readText() }
+                }.getOrNull()
+                val events = text?.let { Ics.parseEvents(it) }.orEmpty()
+                var imported = 0
+                events.forEachIndexed { index, event ->
+                    if (event.title.isNotBlank()) {
+                        container.planRepository.save(
+                            PlanEntity(
+                                title = event.title.take(50),
+                                icon = "🎯",
+                                colorHex = PlanColorPool[index % PlanColorPool.size],
+                                dailyGoalMinutes = 30,
+                                startDate = event.start,
+                                endDate = event.end
+                            )
+                        )
+                        imported++
+                    }
+                }
+                hintDialog = "导入日历" to if (imported > 0) {
+                    "已导入 $imported 条日程为计划"
+                } else {
+                    "没有找到可导入的日程，请确认文件是 .ics 格式"
+                }
+            }
+        }
+    }
+
     // 多选管理模式（纯 UI 状态）：选中日卡片页点击"管理"进入
     var manageMode by remember { mutableStateOf(false) }
     val selectedIds by viewModel.selectMode.collectAsState()
@@ -515,6 +553,17 @@ fun CalendarHomeScreen(
                                     }
                                 ),
                                 FabMenuItem(icon = "🧳", label = "添加旅游规划", onClick = { showNewTrip = true }),
+                                FabMenuItem(
+                                    icon = "📥",
+                                    label = "导入日历",
+                                    onClick = {
+                                        runCatching {
+                                            icsImportLauncher.launch(
+                                                arrayOf("text/calendar", "text/*", "application/octet-stream")
+                                            )
+                                        }
+                                    }
+                                ),
                                 FabMenuItem(icon = "🗑️", label = "删除计划", onClick = { showRangeDelete = true })
                             )
                         )
@@ -996,6 +1045,7 @@ fun CalendarHomeScreen(
                 dayStart = DateUtils.startOfDay(System.currentTimeMillis())
             ),
             repository = container.planRepository,
+            settingsStore = container.settingsStore,
             onDismiss = closeSheet,
             onTodayMinutesChange = { minutes -> viewModel.setTodayMinutes(plan.id, minutes) },
             actions = listOf(

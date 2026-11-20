@@ -1,4 +1,7 @@
-package com.focuslist.app.ui.stats
+﻿package com.focuslist.app.ui.stats
+import android.content.Intent
+import android.widget.Toast
+import androidx.core.content.FileProvider
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -27,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.Icons
@@ -42,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,6 +74,8 @@ import com.focuslist.app.util.MonthReview
 import com.focuslist.app.util.WeekTrend
 import com.focuslist.app.util.WeeklyReview
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 /**
@@ -508,6 +515,8 @@ private fun WeekReviewCard(summary: StatsSummary, goal: Int) {
         WeeklyReview.of(summary.weekDaily, summary.lastWeekDaily, todayIndex, goal)
     }
     val maxMinutes = maxOf(review.thisMinutes, review.lastMinutes, 1)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -557,6 +566,31 @@ private fun WeekReviewCard(summary: StatsSummary, goal: Int) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            val file = withContext(Dispatchers.IO) {
+                                WeeklyReportImage.render(context, summary, goal)
+                            }
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                context.packageName + ".fileprovider",
+                                file
+                            )
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(share, "分享周报"))
+                            }.onFailure {
+                                Toast.makeText(context, "分享失败，稍后再试", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.End)
+                ) { Text("生成周报图片") }
             }
         }
     }

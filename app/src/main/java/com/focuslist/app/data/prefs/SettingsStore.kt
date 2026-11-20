@@ -59,6 +59,8 @@ private val PLAN_TONE_KINDS = setOf(PLAN_TONE_CHIME, PLAN_TONE_FILE, PLAN_TONE_S
  * @property capsuleProgressAlpha 进度条不透明度百分比，取值 10-100
  * @property capsuleX 胶囊拖动后的 X 坐标（px）；-1 表示默认顶部居中
  * @property capsuleY 胶囊拖动后的 Y 坐标（px）；-1 表示默认顶部居中
+ * @property capsulePet 胶囊右侧是否显示小桌宠
+ * @property dndDuringFocus 专注时自动进入勿扰（需要系统勿扰权限）
  * @property focusAlertToneKind 番茄结束铃声来源：CHIME 内置音色 / FILE 本地音频 / SYSTEM 系统铃声
  * @property focusAlertToneValue 番茄结束铃声取值
  * @property focusAlertToneName 番茄结束铃声显示名
@@ -105,6 +107,8 @@ data class TimerSettings(
     val capsuleProgressAlpha: Int = 100,
     val capsuleX: Int = -1,
     val capsuleY: Int = -1,
+    val capsulePet: Boolean = true,
+    val dndDuringFocus: Boolean = false,
     val focusAlertToneKind: String = PLAN_TONE_CHIME,
     val focusAlertToneValue: String = "",
     val focusAlertToneName: String = "",
@@ -203,6 +207,9 @@ class SettingsStore(private val context: Context) {
         /** 胶囊位置 Y key */
         val CAPSULE_Y = intPreferencesKey("capsule_y")
 
+        /** 胶囊小桌宠开关 key */
+        val CAPSULE_PET = booleanPreferencesKey("capsule_pet")
+
         /** 严格模式 key */
         val STRICT = booleanPreferencesKey("strict_mode")
 
@@ -247,6 +254,12 @@ class SettingsStore(private val context: Context) {
 
         /** 循环播放时长 key */
         val PLAN_TONE_LOOP_SEC = intPreferencesKey("plan_alert_loop_sec")
+
+        /** 已忽略的计划教练建议（planId:weekStart;…） */
+        val COACH_DISMISSED = stringPreferencesKey("plan_coach_dismissed")
+
+        /** 专注时自动勿扰 key */
+        val DND_FOCUS = booleanPreferencesKey("dnd_during_focus")
 
         /** 番茄结束铃声来源 key */
         val FOCUS_TONE_KIND = stringPreferencesKey("focus_alert_tone_kind")
@@ -319,6 +332,8 @@ class SettingsStore(private val context: Context) {
             capsuleProgressAlpha = prefs[Keys.CAPSULE_PROGRESS_ALPHA] ?: 100,
             capsuleX = prefs[Keys.CAPSULE_X] ?: -1,
             capsuleY = prefs[Keys.CAPSULE_Y] ?: -1,
+            capsulePet = prefs[Keys.CAPSULE_PET] ?: true,
+            dndDuringFocus = prefs[Keys.DND_FOCUS] ?: false,
             focusAlertToneKind = prefs[Keys.FOCUS_TONE_KIND]?.takeIf { it in PLAN_TONE_KINDS } ?: PLAN_TONE_CHIME,
             focusAlertToneValue = prefs[Keys.FOCUS_TONE_VALUE] ?: "",
             focusAlertToneName = prefs[Keys.FOCUS_TONE_NAME] ?: "",
@@ -457,6 +472,15 @@ class SettingsStore(private val context: Context) {
      * @param x X 坐标（px）
      * @param y Y 坐标（px）
      */
+    /**
+     * 更新胶囊右侧是否显示小桌宠。
+     *
+     * @param enabled 是否显示
+     */
+    suspend fun updateCapsulePet(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[Keys.CAPSULE_PET] = enabled }
+    }
+
     suspend fun updateCapsulePosition(x: Int, y: Int) {
         context.dataStore.edit { prefs ->
             prefs[Keys.CAPSULE_X] = x
@@ -563,6 +587,15 @@ class SettingsStore(private val context: Context) {
      * @param name 显示名
      * @param durationMs 音频总时长（毫秒）
      */
+    /**
+     * 更新「专注时自动勿扰」。
+     *
+     * @param enabled 是否开启
+     */
+    suspend fun updateDndDuringFocus(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[Keys.DND_FOCUS] = enabled }
+    }
+
     suspend fun updateFocusAlertTone(kind: String, value: String, name: String, durationMs: Int = 0) {
         context.dataStore.edit { prefs ->
             prefs[Keys.FOCUS_TONE_KIND] = kind.takeIf { it in PLAN_TONE_KINDS } ?: PLAN_TONE_CHIME
@@ -609,6 +642,37 @@ class SettingsStore(private val context: Context) {
      *
      * @param minutes 目标分钟数
      */
+    /**
+     * 记录「本周忽略某条计划的教练建议」。
+     *
+     * @param planId 计划 ID
+     * @param weekStart 本周一 0 点
+     */
+    suspend fun dismissPlanCoach(planId: Long, weekStart: Long) {
+        context.dataStore.edit { prefs ->
+            val raw = prefs[Keys.COACH_DISMISSED].orEmpty()
+            val items = raw.split(';').filter { it.isNotBlank() }.toMutableList()
+            val token = "$planId:$weekStart"
+            if (token !in items) {
+                items += token
+            }
+            prefs[Keys.COACH_DISMISSED] = items.joinToString(";")
+        }
+    }
+
+    /**
+     * 本周是否已忽略该计划的教练建议。
+     *
+     * @param planId 计划 ID
+     * @param weekStart 本周一 0 点
+     * @return true 表示已忽略
+     */
+    suspend fun isPlanCoachDismissed(planId: Long, weekStart: Long): Boolean {
+        val raw = context.dataStore.data.first()[Keys.COACH_DISMISSED].orEmpty()
+        return raw.split(';').any { it == "$planId:$weekStart" }
+    }
+
+
     suspend fun updateDailyGoal(minutes: Int) {
         context.dataStore.edit { prefs ->
             prefs[Keys.DAILY_GOAL] = Goal.coerce(minutes)
@@ -729,6 +793,8 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.CAPSULE_PROGRESS_ALPHA] = safe.capsuleProgressAlpha.coerceIn(10, 100)
             prefs[Keys.CAPSULE_X] = safe.capsuleX
             prefs[Keys.CAPSULE_Y] = safe.capsuleY
+            prefs[Keys.CAPSULE_PET] = safe.capsulePet
+            prefs[Keys.DND_FOCUS] = safe.dndDuringFocus
             prefs[Keys.FOCUS_TONE_KIND] = safe.focusAlertToneKind.takeIf { it in PLAN_TONE_KINDS } ?: PLAN_TONE_CHIME
             prefs[Keys.FOCUS_TONE_VALUE] = safe.focusAlertToneValue
             prefs[Keys.FOCUS_TONE_NAME] = safe.focusAlertToneName

@@ -1,4 +1,4 @@
-package com.focuslist.app.util
+﻿package com.focuslist.app.util
 
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -60,6 +60,14 @@ data class IcsTrip(
  * - 重复用 `RRULE:FREQ=DAILY;UNTIL=截止日`，一个事件覆盖整段，日历里不会塞满 N 条；
  * - 一律 CRLF 换行、75 字节折行、特殊字符转义——这三条是各家日历客户端解析失败的常见原因。
  */
+/**
+ * 从系统日历导入的一条日程。
+ *
+ * @property title 标题
+ * @property start 起始日 0 点
+ * @property end 结束日 0 点（含）
+ */
+data class IcsEvent(val title: String, val start: Long, val end: Long)
 object Ics {
 
     /** 产品标识，日历客户端会显示在事件来源里 */
@@ -344,4 +352,88 @@ object Ics {
         format.timeZone = TimeZone.getTimeZone("UTC")
         return format.format(Date(now))
     }
-}
+
+    /**
+     * 解析 `.ics` 文本，取出其中的日程。
+     *
+     * 只关心 SUMMARY / DTSTART / DTEND：DTEND 在 iCalendar 里是开区间，
+     * 这里换算成含当天的闭区间，与计划实体的口径一致。
+     *
+     * @param raw 文件内容
+     * @return 解析出的日程列表
+     */
+    fun parseEvents(raw: String): List<IcsEvent> {
+        val unfolded = ArrayList<String>()
+        raw.replace("\r\n", "\n").replace('\r', '\n').split('\n').forEach { line ->
+            if ((line.startsWith(" ") || line.startsWith("\t")) && unfolded.isNotEmpty()) {
+                unfolded[unfolded.size - 1] = unfolded.last() + line.trimStart()
+            } else {
+                unfolded.add(line.trimEnd())
+            }
+        }
+        val events = ArrayList<IcsEvent>()
+        var inEvent = false
+        var title = ""
+        var start: Long? = null
+        var end: Long? = null
+        fun flush() {
+            val s = start
+            if (inEvent && s != null) {
+                var e = end ?: s
+                if (e > s) e -= 86_400_000L
+                if (e < s) e = s
+                events.add(IcsEvent(title = title.ifBlank { "日历事件" }, start = s, end = e))
+            }
+            inEvent = false
+            title = ""
+            start = null
+            end = null
+        }
+        unfolded.forEach { line ->
+            when {
+                line.equals("BEGIN:VEVENT", ignoreCase = true) -> {
+                    inEvent = true
+                    title = ""
+                    start = null
+                    end = null
+                }
+                line.equals("END:VEVENT", ignoreCase = true) -> flush()
+                inEvent && line.startsWith("SUMMARY", ignoreCase = true) ->
+                    title = unescapeText(line.substringAfter(':', "").trim())
+                inEvent && line.startsWith("DTSTART", ignoreCase = true) ->
+                    start = parseIcsDay(line.substringAfter(':', ""))
+                inEvent && line.startsWith("DTEND", ignoreCase = true) ->
+                    end = parseIcsDay(line.substringAfter(':', ""))
+            }
+        }
+        return events
+    }
+
+    /**
+     * 解析 `yyyyMMdd` 或 `yyyyMMdd'T'HHmmss[Z]` 为当天 0 点。
+     *
+     * @param value 时间串
+     * @return 0 点时间戳；无法解析返回 null
+     */
+    private fun parseIcsDay(value: String): Long? {
+        val token = value.trim()
+        if (token.length < 8) return null
+        return runCatching {
+            val format = SimpleDateFormat("yyyyMMdd", Locale.US)
+            format.parse(token.substring(0, 8))?.let { DateUtils.startOfDay(it.time) }
+        }.getOrNull()
+    }
+
+    /**
+     * 还原 iCalendar 文本转义。
+     *
+     * @param text 原文
+     * @return 还原后的文本
+     */
+    private fun unescapeText(text: String): String {
+        return text
+            .replace("\\n", " ")
+            .replace("\\,", ",")
+            .replace("\\;", ";")
+            .replace("\\\\", "\\")
+    }}

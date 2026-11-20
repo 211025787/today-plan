@@ -1,4 +1,4 @@
-package com.focuslist.app.ui.settings
+﻿package com.focuslist.app.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -63,6 +63,12 @@ class SettingsViewModel(
      *
      * @param enabled 是否启用
      */
+    fun saveCapsulePet(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.updateCapsulePet(enabled)
+        }
+    }
+
     fun saveCapsule(enabled: Boolean) {
         viewModelScope.launch {
             settingsStore.updateCapsule(enabled)

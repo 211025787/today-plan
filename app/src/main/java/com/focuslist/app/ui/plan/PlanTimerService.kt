@@ -342,6 +342,7 @@ class PlanTimerService : Service() {
                     textAlphaPercent = settings.capsuleTextAlpha,
                     progressColorHex = settings.capsuleProgressColorHex,
                     progressAlphaPercent = settings.capsuleProgressAlpha,
+                    showPet = settings.capsulePet,
                     xPx = settings.capsuleX,
                     yPx = settings.capsuleY
                 )

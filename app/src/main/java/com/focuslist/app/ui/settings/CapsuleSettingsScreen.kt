@@ -1,4 +1,4 @@
-package com.focuslist.app.ui.settings
+﻿package com.focuslist.app.ui.settings
 
 import android.content.Intent
 import android.net.Uri
@@ -196,6 +196,23 @@ fun CapsuleSettingsScreen(container: AppContainer, onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp)
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("胶囊右侧显示小桌宠", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "会多占用约 48dp 宽度，计时时小小一只陪着你",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.capsulePet,
+                            onCheckedChange = { viewModel.saveCapsulePet(it) }
+                        )
+                    }
                     if (overlayGranted) {
                         TextButton(onClick = { previewTick++ }) { Text("预览胶囊（5 秒）") }
                     }
