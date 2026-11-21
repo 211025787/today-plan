@@ -1,10 +1,12 @@
-package com.focuslist.app.ui.travel
+﻿package com.focuslist.app.ui.travel
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -29,13 +31,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PinDrop
@@ -57,10 +62,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -276,6 +283,23 @@ fun TravelScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // 明确的返回按钮：有弹层时先收弹层，没有弹层才退出地图页（与系统返回键一致）
+                GlassCircleButton(
+                    icon = Icons.Default.ArrowBack,
+                    description = "返回",
+                    size = 42.dp,
+                    onClick = {
+                        if (overlaysOpen) {
+                            sheet = null
+                            creatingTrip = false
+                            editingTrip = null
+                            picking = false
+                        } else {
+                            onBack()
+                        }
+                    }
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 TripHeaderCard(
                     trip = plan.trip,
                     meta = meta,
@@ -739,6 +763,28 @@ private fun ItineraryStrip(
     onLegClick: (Int) -> Unit,
     onAdd: () -> Unit
 ) {
+    // 进入页面时从最左边开始（remember 状态默认就是 0，下次进页面会重建）；
+    // 只有「新增了站点」才自动滚到最右，方便接着加下一站。
+    val stripState = rememberLazyListState()
+    var seenStopCount by remember { mutableIntStateOf(plan.stops.size) }
+    val density = LocalDensity.current
+    LaunchedEffect(plan.stops.size) {
+        val count = plan.stops.size
+        if (count > seenStopCount) {
+            // 等新站点排进布局，再**从当前位置匀速往右滑**——
+            // 以前直接 animateScrollToItem 会一下子蹦到最后，看不出中间多了什么
+            withFrameNanos { }
+            val chunk = with(density) { 480.dp.toPx() }
+            var guard = 0
+            while (stripState.canScrollForward && guard++ < 8) {
+                stripState.animateScrollBy(
+                    value = chunk,
+                    animationSpec = tween(durationMillis = 520, easing = LinearEasing)
+                )
+            }
+        }
+        seenStopCount = count
+    }
     GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp, fillAlpha = 0.93f) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -791,6 +837,7 @@ private fun ItineraryStrip(
                 }
             } else {
                 LazyRow(
+                    state = stripState,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     contentPadding = PaddingValues(horizontal = 1.dp)

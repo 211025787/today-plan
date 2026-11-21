@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.TripEntity
+import com.focuslist.app.data.local.entity.TripStopEntity
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.CardBoard
 import com.focuslist.app.util.CardBox
@@ -134,7 +135,10 @@ data class DayPlanCardData(
  *
  * @property trip 行程实体
  */
-data class DayTripCardData(val trip: TripEntity)
+data class DayTripCardData(
+    val trip: TripEntity,
+    val stops: List<TripStopEntity> = emptyList()
+)
 
 /** 当前手势类型 */
 private enum class BoardGesture { NONE, MOVE, RESIZE }
@@ -823,6 +827,7 @@ fun DayCardBoard(
                 ) {
                     TripBoardCard(
                         trip = data.trip,
+                        stops = data.stops,
                         cols = faceCols,
                         rows = faceRows,
                         width = animW,
@@ -1528,6 +1533,7 @@ private fun TimerBar(
 @Composable
 private fun TripBoardCard(
     trip: TripEntity,
+    stops: List<TripStopEntity>,
     cols: Int,
     rows: Int,
     width: Dp,
@@ -1600,13 +1606,14 @@ private fun TripBoardCard(
             val w = maxWidth
             val h = maxHeight
             val tiny = w < 96.dp && h < 96.dp
-            val short = h < 100.dp
+            // 120dp 以下是「宽扁卡」：emoji + 标题 + 日期并成一行，否则日期会被卡片下沿切掉
+            val short = h < 120.dp
             when {
                 tiny -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 8.dp, end = 34.dp, top = 7.dp, bottom = 30.dp),
+                            .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         horizontalAlignment = Alignment.Start
                     ) {
                         Text(text = trip.emoji, fontSize = 21.sp)
@@ -1618,36 +1625,54 @@ private fun TripBoardCard(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        TripBadge(width = w)
                     }
                 }
 
                 short -> {
-                    Row(
+                    // 宽扁卡（3×1 / 4×1）空间够，标签仍浮在右上角；只有 1 列小卡才把标签排到正文下面
+                    val wideShortCard = w >= 200.dp
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 10.dp, end = 38.dp, top = 7.dp, bottom = 32.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(start = 10.dp, end = 10.dp, top = if (wideShortCard) 24.dp else 8.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                     ) {
-                        Text(text = trip.emoji, fontSize = 19.sp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = trip.emoji, fontSize = 19.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = trip.title,
                                 color = Color.White,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        // 日期单独占一行：和 emoji 挤在同一行时，1 列窄卡会把「11/30」截成「11/3」
+                        if (dateText.isNotEmpty() && w >= 96.dp) {
+                            Text(
+                                text = dateText,
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 8.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                        // 宽扁卡（3×1 / 4×1）右边空着一大片，正好横着排一行路线
+                        if (stops.isNotEmpty() && w >= 200.dp) {
+                            Text(
+                                text = stops.joinToString(" → ") { it.name },
+                                color = Color.White.copy(alpha = 0.82f),
+                                fontSize = 8.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (dateText.isNotEmpty() && w >= 130.dp) {
-                                Text(
-                                    text = dateText,
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 9.sp,
-                                    maxLines = 1
-                                )
-                            }
                         }
+                        // 1 列小卡：标签放在标题 / 日期下面，不跟正文抢上面那一条
+                        if (!wideShortCard) TripBadge(width = w)
                     }
                 }
 
@@ -1655,8 +1680,8 @@ private fun TripBoardCard(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 34.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(text = trip.emoji, fontSize = 25.sp)
                         Text(
@@ -1675,25 +1700,124 @@ private fun TripBoardCard(
                                 maxLines = 1
                             )
                         }
-                        Spacer(modifier = Modifier.weight(1f))
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.2f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "旅行规划",
-                                color = Color.White,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                        // 卡片够大时把行程地点直接铺出来，不用点进去才知道去哪。
+                        // 站点区吃掉头部以下的所有剩余高度，行数按**实际剩余空间**算：
+                        // 宽扁卡（2×1）放不下就一行都不画，免得把上面的日期挤出去、下沿被圆角切掉。
+                        if (stops.isNotEmpty()) {
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            ) {
+                                // 每行固定 17dp + 3dp 间距，行数用同一个节拍反推，画出来的高度刚好等于可用高度，不会多出一行被裁掉
+                                val rows = ((maxHeight.value + 3f) / 20f).toInt()
+                                if (rows >= 1) {
+                                    // 行数够多时留最后一行给「还有 N 站…」
+                                    val showHint = stops.size > rows && rows >= 2
+                                    val shown = if (showHint) rows - 1 else minOf(rows, stops.size)
+                                    val lines = shown + if (showHint) 1 else 0
+                                    // 站点少、卡很高时把多出来的空白摊进行距（大卡最多 26dp、小卡 12dp），
+                                    // 不然 1×3 这种细高卡或 4×4 大卡会只剩顶上一小块有内容
+                                    val gapDp = ((maxHeight.value - lines * 17f) / (lines - 1).coerceAtLeast(1))
+                                        .coerceIn(3f, if (maxHeight >= 240.dp) 26f else 12f)
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(gapDp.dp)
+                                    ) {
+                                        stops.take(shown).forEach { stop ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth().height(17.dp)
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(13.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color.White.copy(alpha = 0.22f))
+                                                ) {
+                                                    Text(
+                                                        text = "${stop.sortIndex + 1}",
+                                                        color = Color.White,
+                                                        fontSize = 7.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Text(
+                                                    text = stop.name,
+                                                    color = Color.White.copy(alpha = 0.92f),
+                                                    fontSize = 9.5.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(start = 4.dp)
+                                                )
+                                                // 窄卡（1 列）里名称和分钟会挤在一起，只留名称
+                                                if (stop.stayMinutes > 0 && w >= 118.dp) {
+                                                    Text(
+                                                        text = "${stop.stayMinutes}分",
+                                                        color = Color.White.copy(alpha = 0.6f),
+                                                        fontSize = 8.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (showHint) {
+                                            Text(
+                                                text = "还有 ${stops.size - shown} 站…",
+                                                modifier = Modifier.height(17.dp),
+                                                color = Color.White.copy(alpha = 0.6f),
+                                                fontSize = 8.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+
+            // 大卡、宽扁卡（≥200dp）的标签浮在右上角；1 列小卡的标签已经排进正文里了
+            if (!tiny && (!short || w >= 200.dp)) {
+                TripBadge(
+                    width = w,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 10.dp)
+                )
+            }
         }
+    }
+}
+
+/**
+ * 行程卡上的「旅行规划」小标签。
+ *
+ * 字号按卡片宽度退三档，保证 1 列窄卡上也放得下。
+ *
+ * @param width 卡片宽度，用来决定字号与左右留白
+ */
+@Composable
+private fun TripBadge(width: Dp, modifier: Modifier = Modifier) {
+    val sp = when {
+        width >= 150.dp -> 8.5f
+        width >= 110.dp -> 7.5f
+        else -> 6.5f
+    }
+    val padH = if (width >= 110.dp) 8.dp else 5.dp
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.2f))
+            .padding(horizontal = padH, vertical = 2.dp)
+    ) {
+        Text(
+            text = "旅行规划",
+            color = Color.White,
+            fontSize = sp.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 

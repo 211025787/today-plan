@@ -853,7 +853,9 @@ fun CalendarHomeScreen(
                                 paceText = paceText
                             )
                         }
-                        val tripCards = dayTrips.map { DayTripCardData(it) }
+                        val tripCards = dayTrips.map {
+                            DayTripCardData(it, state.tripStops[it.id].orEmpty())
+                        }
 
                         // 自由画布：卡片位置由数据库决定，不再跟着网格自动重排。
                         // 长按拖动换位置，右下角手柄直接拖大小；点卡片仍打开投入统计。
