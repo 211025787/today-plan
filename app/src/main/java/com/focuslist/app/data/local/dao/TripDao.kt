@@ -120,6 +120,14 @@ interface TripDao {
     fun observeAllStops(): Flow<List<TripStopEntity>>
 
     /**
+     * 观察全部站间交通（首页卡片按站点时长推算进度用）。
+     *
+     * @return 所有交通段流
+     */
+    @Query("SELECT * FROM trip_legs ORDER BY tripId ASC, sortIndex ASC")
+    fun observeAllLegs(): Flow<List<TripLegEntity>>
+
+    /**
      * 读取一条行程的全部站点。
      *
      * @param tripId 行程 ID

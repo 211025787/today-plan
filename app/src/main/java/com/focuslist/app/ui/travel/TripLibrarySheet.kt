@@ -41,6 +41,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import com.focuslist.app.ui.common.DatePickerDialogWrapper
+import com.focuslist.app.ui.common.TimePickerDialogWrapper
+import com.focuslist.app.ui.common.combineDayAndTime
+import com.focuslist.app.util.DateUtils
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -751,17 +755,43 @@ private fun PlanStat(label: String, value: String, modifier: Modifier = Modifier
  *
  * @param initial 编辑时传入原行程；新建为 null
  * @param onDismiss 取消
- * @param onConfirm 确认（名称 / emoji / 色值）
+ * @param onConfirm 确认（名称 / emoji / 色值 / 起始日 0 点 / 结束日 0 点 / 出发时刻分钟数）
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripEditDialog(
     initial: TripEntity?,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, emoji: String, colorHex: String) -> Unit
+    onConfirm: (
+        title: String,
+        emoji: String,
+        colorHex: String,
+        startDate: Long,
+        endDate: Long,
+        startMinuteOfDay: Int
+    ) -> Unit
 ) {
     var title by remember(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
     var emoji by remember(initial?.id) { mutableStateOf(initial?.emoji ?: TravelEmojiPool.first()) }
     var colorHex by remember(initial?.id) { mutableStateOf(initial?.colorHex ?: TravelColorPool.first()) }
+    // 整个行程的起止日期：新建默认今天 → 后天，编辑沿用原值（没设过就留空）
+    var startDate by remember(initial?.id) {
+        mutableStateOf(initial?.startDate?.takeIf { it > 0 } ?: DateUtils.startOfDay(System.currentTimeMillis()))
+    }
+    var endDate by remember(initial?.id) {
+        mutableStateOf(
+            initial?.endDate?.takeIf { it > 0 }
+                ?: (DateUtils.startOfDay(System.currentTimeMillis()) + 2 * 86_400_000L)
+        )
+    }
+    // 出发时刻：卡片进度条从这一刻开始算；新建默认早上 8 点
+    var startMinute by remember(initial?.id) {
+        mutableStateOf(initial?.startMinuteOfDay?.takeIf { it > 0 } ?: (8 * 60))
+    }
+    var pickingStart by remember { mutableStateOf(false) }
+    var pickingEnd by remember { mutableStateOf(false) }
+    var pickingStartTime by remember { mutableStateOf(false) }
+    val dateFmt = remember { SimpleDateFormat("yyyy/M/d", Locale.CHINA) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -808,12 +838,69 @@ fun TripEditDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TravelColorRow(selected = colorHex, onSelect = { colorHex = it })
+                // 行程时间：决定卡片上那条进度条走到哪儿
+                Text(
+                    text = "行程时间",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { pickingStart = true }
+                        .padding(vertical = 4.dp)
+                ) {
+                    Text("起始日期", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = dateFmt.format(Date(startDate)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                // 出发时刻：卡片上的行程进度条从这一刻开始往前推
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { pickingStartTime = true }
+                        .padding(vertical = 4.dp)
+                ) {
+                    Text("出发时间", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "%02d:%02d".format(startMinute / 60, startMinute % 60),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { pickingEnd = true }
+                        .padding(vertical = 4.dp)
+                ) {
+                    Text("结束日期", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = dateFmt.format(Date(endDate)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (title.isNotBlank()) onConfirm(title.trim(), emoji, colorHex)
+                    if (title.isNotBlank()) {
+                        // 用户把结束日选到起始日前面也能存，落库前先理成正序
+                        val from = minOf(startDate, endDate)
+                        val to = maxOf(startDate, endDate)
+                        onConfirm(title.trim(), emoji, colorHex, from, to, startMinute)
+                    }
                 }
             ) {
                 if (title.isNotBlank()) {
@@ -827,4 +914,34 @@ fun TripEditDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+    if (pickingStart) {
+        DatePickerDialogWrapper(
+            initialMillis = startDate,
+            onDismiss = { pickingStart = false },
+            onConfirm = { picked ->
+                startDate = DateUtils.startOfDay(picked)
+                pickingStart = false
+            }
+        )
+    }
+    if (pickingStartTime) {
+        TimePickerDialogWrapper(
+            initialMillis = combineDayAndTime(startDate, startMinute / 60, startMinute % 60),
+            onDismiss = { pickingStartTime = false },
+            onConfirm = { hour, minute ->
+                startMinute = hour * 60 + minute
+                pickingStartTime = false
+            }
+        )
+    }
+    if (pickingEnd) {
+        DatePickerDialogWrapper(
+            initialMillis = endDate,
+            onDismiss = { pickingEnd = false },
+            onConfirm = { picked ->
+                endDate = DateUtils.startOfDay(picked)
+                pickingEnd = false
+            }
+        )
+    }
 }

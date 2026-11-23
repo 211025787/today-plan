@@ -139,10 +139,27 @@ class TravelViewModel(
      * @param title 名称
      * @param emoji 封面 emoji
      * @param colorHex 主题色
+     * @param startDate 起始日 0 点时间戳
+     * @param endDate 结束日 0 点时间戳
+     * @param startMinuteOfDay 出发时刻（当天第几分钟）
      */
-    fun createTrip(title: String, emoji: String = "🏔", colorHex: String = "#4772FA") {
+    fun createTrip(
+        title: String,
+        emoji: String = "🏔",
+        colorHex: String = "#4772FA",
+        startDate: Long = 0L,
+        endDate: Long = 0L,
+        startMinuteOfDay: Int = 0
+    ) {
         viewModelScope.launch {
-            val id = repository.createTrip(title, emoji, colorHex)
+            val id = repository.createTrip(
+                title = title,
+                emoji = emoji,
+                colorHex = colorHex,
+                startDate = startDate,
+                endDate = endDate,
+                startMinuteOfDay = startMinuteOfDay
+            )
             selectTrip(id)
         }
     }

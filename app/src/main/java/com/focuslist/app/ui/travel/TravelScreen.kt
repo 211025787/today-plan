@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,9 +91,11 @@ import com.focuslist.app.data.travel.TravelPoiClient
 import com.focuslist.app.data.travel.TravelRouteClient
 import com.focuslist.app.ui.common.BottomFadeEdge
 import com.focuslist.app.ui.common.GlassCard
+import com.focuslist.app.ui.common.WheelTimePickerDialog
 import com.focuslist.app.ui.common.TopFadeEdge
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.Gcj02
+import com.focuslist.app.util.DateUtils
 import com.focuslist.app.util.Ics
 import com.focuslist.app.util.IcsTrip
 import com.focuslist.app.util.LatLon
@@ -149,6 +152,10 @@ fun TravelScreen(
     var creatingTrip by remember { mutableStateOf(false) }
     var editingTrip by remember { mutableStateOf<TripEntity?>(null) }
     var picking by remember { mutableStateOf(false) }
+    // 刚加完第一站：顺手问一下「几点开始」，卡片上的行程进度就从这一刻算起
+    var pickingFirstStopStart by remember { mutableStateOf(false) }
+    // 地图页顶栏：点「出发时间」胶囊直接改第一站开始时间
+    var editingTripStart by remember { mutableStateOf(false) }
 
     // 导出行程到系统日历：一个行程 = 一个覆盖整段日期的整天事件
     val exportScope = rememberCoroutineScope()
@@ -184,12 +191,15 @@ fun TravelScreen(
     }
 
     // 有弹层 / 选点态时，返回键先收起最上层，不要一下退出整个地图页
-    val overlaysOpen = sheet != null || creatingTrip || editingTrip != null || picking
+    val overlaysOpen = sheet != null || creatingTrip || editingTrip != null || picking ||
+        pickingFirstStopStart || editingTripStart
     BackHandler(enabled = overlaysOpen) {
         sheet = null
         creatingTrip = false
         editingTrip = null
         picking = false
+        pickingFirstStopStart = false
+        editingTripStart = false
     }
     // 系统侧滑 / 返回键：只接收「完成」这一次指令，进度全部忽略，页面一点都不跟手。
     // 注册预测式回调是为了告诉系统「这个返回由应用接管」，避免系统再补一层窗口级
@@ -304,6 +314,8 @@ fun TravelScreen(
                     trip = plan.trip,
                     meta = meta,
                     color = tripColor,
+                    startText = plan.trip?.let { tripStartText(it) }.orEmpty(),
+                    onEditStartTime = { if (plan.trip != null) editingTripStart = true },
                     modifier = Modifier.weight(1f),
                     onClick = { sheet = TravelSheet.Library }
                 )
@@ -510,11 +522,13 @@ fun TravelScreen(
                             save.arrival
                         )
                     } else {
+                        val isFirstStop = plan.stops.isEmpty()
                         viewModel.addStop(
                             place = TravelPlace(save.name, save.region, save.lat, save.lon),
                             stayMinutes = save.stayMinutes,
                             arrival = save.arrival
                         )
+                        if (isFirstStop) pickingFirstStopStart = true
                     }
                     sheet = null
                 },
@@ -548,8 +562,8 @@ fun TravelScreen(
         TripEditDialog(
             initial = null,
             onDismiss = { creatingTrip = false },
-            onConfirm = { title, emoji, colorHex ->
-                viewModel.createTrip(title, emoji, colorHex)
+            onConfirm = { title, emoji, colorHex, start, end, startMinute ->
+                viewModel.createTrip(title, emoji, colorHex, start, end, startMinute)
                 creatingTrip = false
             }
         )
@@ -558,12 +572,84 @@ fun TravelScreen(
         TripEditDialog(
             initial = trip,
             onDismiss = { editingTrip = null },
-            onConfirm = { title, emoji, colorHex ->
-                viewModel.updateTrip(trip.copy(title = title, emoji = emoji, colorHex = colorHex))
+            onConfirm = { title, emoji, colorHex, start, end, startMinute ->
+                viewModel.updateTrip(
+                    trip.copy(
+                        title = title,
+                        emoji = emoji,
+                        colorHex = colorHex,
+                        startDate = start,
+                        endDate = end,
+                        startMinuteOfDay = startMinute
+                    )
+                )
                 editingTrip = null
             }
         )
     }
+
+    // 第一站刚保存：问一下从几点开始，之后卡片进度就按「停留 + 行驶」逐站往前走
+    if (pickingFirstStopStart) {
+        val tripNow = plan.trip
+        val initialMinute = tripNow?.startMinuteOfDay?.takeIf { it > 0 } ?: (8 * 60)
+        val initialDay = tripNow?.startDate?.takeIf { it > 0 }
+            ?: DateUtils.startOfDay(System.currentTimeMillis())
+        WheelTimePickerDialog(
+            title = "第 1 站几点开始？",
+            initialHour = initialMinute / 60,
+            initialMinute = initialMinute % 60,
+            onDismiss = { pickingFirstStopStart = false },
+            onConfirm = { hour, minute ->
+                pickingFirstStopStart = false
+                if (tripNow != null) {
+                    viewModel.updateTrip(
+                        tripNow.copy(
+                            // 没设日期时顺手补今天，否则卡片不会出现在日历上，进度也无从算起
+                            startDate = initialDay,
+                            startMinuteOfDay = hour * 60 + minute
+                        )
+                    )
+                }
+            }
+        )
+    }
+
+    // 地图页顶栏：改第一站的开始时间
+    if (editingTripStart) {
+        val tripNow = plan.trip
+        if (tripNow == null) {
+            LaunchedEffect(Unit) { editingTripStart = false }
+        } else {
+            val minute = tripNow.startMinuteOfDay.takeIf { it > 0 } ?: (8 * 60)
+            WheelTimePickerDialog(
+                title = "第 1 站几点开始？",
+                initialHour = minute / 60,
+                initialMinute = minute % 60,
+                onDismiss = { editingTripStart = false },
+                onConfirm = { hour, min ->
+                    editingTripStart = false
+                    viewModel.updateTrip(
+                        tripNow.copy(
+                            startDate = if (tripNow.startDate > 0L) tripNow.startDate
+                            else DateUtils.startOfDay(System.currentTimeMillis()),
+                            startMinuteOfDay = hour * 60 + min
+                        )
+                    )
+                }
+            )
+        }
+    }
+}
+
+/**
+ * 顶栏的出发时间文案；没设过时提示去设置。
+ *
+ * @param trip 行程
+ * @return 文案
+ */
+private fun tripStartText(trip: TripEntity): String {
+    if (trip.startMinuteOfDay <= 0) return "设置出发时间"
+    return "%02d:%02d 出发".format(trip.startMinuteOfDay / 60, trip.startMinuteOfDay % 60)
 }
 
 /**
@@ -590,7 +676,9 @@ private sealed interface TravelSheet {
  * @param trip 当前行程
  * @param meta 统计文案
  * @param color 主题色
+ * @param startText 出发时间文案；空串表示不显示
  * @param onClick 点击回调
+ * @param onEditStartTime 点击时间胶囊修改出发时间
  * @param modifier 修饰符
  */
 @Composable
@@ -598,7 +686,9 @@ private fun TripHeaderCard(
     trip: TripEntity?,
     meta: String,
     color: Color,
+    startText: String,
     onClick: () -> Unit,
+    onEditStartTime: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -626,13 +716,42 @@ private fun TripHeaderCard(
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "旅行规划",
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.2.sp
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "旅行规划",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = color,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.2.sp
+                )
+                if (trip != null && startText.isNotEmpty()) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    // 出发时间胶囊：点一下就能改第一站从几点开始
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(color.copy(alpha = 0.13f))
+                            .clickable(onClick = onEditStartTime)
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = "设置出发时间",
+                            tint = color,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = startText,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = color,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = trip?.title ?: "还没有行程",

@@ -854,7 +854,11 @@ fun CalendarHomeScreen(
                             )
                         }
                         val tripCards = dayTrips.map {
-                            DayTripCardData(it, state.tripStops[it.id].orEmpty())
+                            DayTripCardData(
+                                trip = it,
+                                stops = state.tripStops[it.id].orEmpty(),
+                                legs = state.tripLegs[it.id].orEmpty()
+                            )
                         }
 
                         // 自由画布：卡片位置由数据库决定，不再跟着网格自动重排。

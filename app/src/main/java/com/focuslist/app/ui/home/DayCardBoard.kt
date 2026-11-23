@@ -10,6 +10,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,6 +73,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -81,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.TripEntity
+import com.focuslist.app.data.local.entity.TripLegEntity
 import com.focuslist.app.data.local.entity.TripStopEntity
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.CardBoard
@@ -88,6 +91,9 @@ import com.focuslist.app.util.CardBox
 import com.focuslist.app.util.CardShape
 import com.focuslist.app.util.DateUtils
 import com.focuslist.app.util.PlanSchedule
+import com.focuslist.app.util.TripPhase
+import com.focuslist.app.util.tripCursor
+import com.focuslist.app.util.tripProgress
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -134,10 +140,13 @@ data class DayPlanCardData(
  * 日卡片展示数据：旅游行程。
  *
  * @property trip 行程实体
+ * @property stops 按顺序排好的站点
+ * @property legs 站间交通（用来按「停留 + 行驶」推算当前走到哪一站）
  */
 data class DayTripCardData(
     val trip: TripEntity,
-    val stops: List<TripStopEntity> = emptyList()
+    val stops: List<TripStopEntity> = emptyList(),
+    val legs: List<TripLegEntity> = emptyList()
 )
 
 /** 当前手势类型 */
@@ -828,6 +837,7 @@ fun DayCardBoard(
                     TripBoardCard(
                         trip = data.trip,
                         stops = data.stops,
+                        legs = data.legs,
                         cols = faceCols,
                         rows = faceRows,
                         width = animW,
@@ -988,6 +998,9 @@ private fun PlanBoardCard(
     modifier: Modifier = Modifier
 ) {
     val plan = data.plan
+    // 计划色多是 Material 600 这种高明度色（#FB8C00 橙、#00ACC1 青），
+    // 直接按行程卡那套渲染会亮得发「荧光」；玻璃底统一压到 0.42 的亮度上限、
+    // 白雾也收一半，这样和行程卡那抹深蓝是同一个亮度档，色相本身不变。
     val base = parseThemeColor(plan.colorHex)
     val deep = Color(base.red * 0.58f, base.green * 0.58f, base.blue * 0.58f)
     val cornerDp = if (width < 100.dp || height < 100.dp) 16.dp else 20.dp
@@ -1018,7 +1031,11 @@ private fun PlanBoardCard(
             .glassCard(
                 base = base,
                 deep = deep,
-                cornerDp = cornerDp
+                cornerDp = cornerDp,
+                // 计划卡的白雾收一半：压深之后再加那么多白会把橙色洗成土黄
+                haze = 0.55f,
+                // 亮度封顶 0.42：和行程卡那个深蓝落在同一档，青/橙不再显得「荧光」
+                lumaCap = 0.42f
             )
             .cardBodyGestures(
                 key = plan.id,
@@ -1037,7 +1054,7 @@ private fun PlanBoardCard(
                 .height(44.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.15f), Color.Transparent)
+                        listOf(Color.White.copy(alpha = 0.15f * 0.55f), Color.Transparent)
                     )
                 )
         )
@@ -1138,22 +1155,54 @@ private fun PlanFace(
         }
         fun fs(base: Float) = (base * scale).sp
 
+        // 标题 / 图标的字号跟行程卡走同一套「按占几格」的档位，不再跟着 scale 缩：
+        // 1 列竖卡的 scale 只有 0.72，标题会被压到 9sp，看着像一行小字备注，
+        // 和 2×2 大卡的 15sp 根本不是一套字号。
+        val (headIconSize, headTitleSize) = when {
+            // 1×1 也就一格，但标题和图标不能缩成「备注」：图标 18、标题 13，
+            // 一格里刚好放得下「图标 + 三四个字」，和 1 列竖卡是同一眼的量级
+            dense -> 18.sp to 13.sp
+            cols == 1 -> 20.sp to 13.5.sp
+            // 宽扁卡：宽 3 格以上左边够放（右边还挂着按钮），字号提到和行程卡一致
+            rows == 1 -> if (cols >= 3) 20.sp to 15.sp else 18.sp to 14.sp
+            else -> 24.sp to 15.sp
+        }
+        // 主数值：宽卡放大成「大字报」，窄卡宽度不够只能小一档（12:12:53 放不下更大）
+        val valueSize = when {
+            dense -> 13.sp
+            cols == 1 -> 20.sp
+            rows == 1 -> if (cols >= 3) 22.sp else 19.sp
+            rows == 2 -> 26.sp
+            else -> 28.sp
+        }
+        // 次要信息（日期 / 目标 / 剩余 / 周期）：按占格定档，1 列竖卡不再缩到 6sp
+        val minorSize = when {
+            dense -> 7.5.sp
+            cols == 1 -> 8.5.sp
+            else -> 9.5.sp
+        }
+
         // 只有两行以上才有空间放节奏标签 / 日期 / 备注；一行高的宽扁卡让位给数值区
         val showChip = rows >= 2 && !manageMode && data.paceText != null
         val showNote = rows >= 3 && plan.note.isNotBlank()
         val hasRange = plan.startDate > 0 && plan.endDate >= plan.startDate
         val showRange = rows >= 2 && hasRange
         val showExtra = rows >= 3 && hasRange
-        val startPad = when {
-            manageMode -> 32.dp
-            dense -> 10.dp
-            else -> 8.dp
-        }
+        // 内容离卡片边框的距离：全尺寸统一用 1×1 卡那一套（左 10dp / 右 12dp），
+        // 板子上 1×1 和 2×2 / 4×1 的标题、数值左边缘才对得齐。
+        // 宽卡右下角挂着缩放手柄，右边多留一截，免得「开始 / 暂停」压在它下面。
+        val startPad = if (manageMode) 32.dp else 10.dp
         val endPad = when {
             manageMode -> 8.dp
-            dense || narrow -> 12.dp
+            narrow -> 12.dp
             else -> 26.dp
         }
+        // 标题 / 图标的位置微调（按屏幕像素量，只挪这一行，数值 / 进度条 / 按钮不动）：
+        // 竖着排的卡下移（1×1 单独再下移一档）、一行高的宽扁卡上移（2×1 比 3/4×1 多一档）。
+        val nudgeDown = with(LocalDensity.current) { 15f.toDp() }
+        val nudgeDownOneByOne = with(LocalDensity.current) { 25f.toDp() }
+        val nudgeUp = with(LocalDensity.current) { 10f.toDp() }
+        val nudgeUpTwoByOne = with(LocalDensity.current) { 15f.toDp() }
 
         val today0 = remember { DateUtils.startOfDay(System.currentTimeMillis()) }
         val rangeFmt = remember { SimpleDateFormat("M/d", Locale.CHINA) }
@@ -1201,10 +1250,11 @@ private fun PlanFace(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
-                            start = if (manageMode) 32.dp else 12.dp,
-                            end = if (manageMode) 8.dp else 12.dp,
-                            top = 6.dp,
-                            bottom = 6.dp
+                            // 与 1×1 计划卡用同一套边距，图标 / 标题离边框的距离一致
+                            start = startPad,
+                            end = endPad,
+                            top = 5.dp,
+                            bottom = 5.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1212,13 +1262,17 @@ private fun PlanFace(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = plan.icon, fontSize = fs(14f))
+                        Row(
+                            // 宽扁卡：图标 / 标题整体上移（2×1 比 3×1 / 4×1 再多 5px）
+                            modifier = Modifier.offset(y = if (cols == 2) -nudgeUpTwoByOne else -nudgeUp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = plan.icon, fontSize = headIconSize)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = plan.title,
                                 color = Color.White,
-                                fontSize = fs(11.5f),
+                                fontSize = headTitleSize,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1229,7 +1283,7 @@ private fun PlanFace(
                             Text(
                                 text = elapsedText,
                                 color = Color.White,
-                                fontSize = fs(19f),
+                                fontSize = valueSize,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
@@ -1237,14 +1291,14 @@ private fun PlanFace(
                             Text(
                                 text = "$percent%",
                                 color = Color.White.copy(alpha = 0.86f),
-                                fontSize = fs(8.5f),
+                                fontSize = minorSize,
                                 maxLines = 1
                             )
                         }
                         Text(
                             text = "目标 $goalText · $remainText",
                             color = Color.White.copy(alpha = 0.72f),
-                            fontSize = fs(7.5f),
+                            fontSize = minorSize,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1275,22 +1329,27 @@ private fun PlanFace(
                     .padding(
                         start = startPad,
                         end = endPad,
-                        top = if (dense) 5.dp else 7.dp,
-                        bottom = if (dense) 5.dp else 7.dp
+                        // 上下边距也跟 1×1 一致（5dp）：高卡不再多留 2dp，标题继续贴顶
+                        top = 5.dp,
+                        bottom = 5.dp
                     ),
                 verticalArrangement = Arrangement.spacedBy(if (dense) 2.dp else 3.dp)
             ) {
-                // ── 头部：图标 + 标题 ──
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // ── 头部：图标 + 标题（字号跟行程卡同一套档位） ──
+                Row(
+                    // 靠左排版；1×1 下移 25px，其它竖卡下移 15px
+                    modifier = Modifier.offset(y = if (dense) nudgeDownOneByOne else nudgeDown),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = plan.icon,
-                        fontSize = fs(if (dense) 11f else if (stacked) 18f else 20f)
+                        fontSize = headIconSize
                     )
-                    Spacer(modifier = Modifier.width(if (dense) 3.dp else 5.dp))
+                    Spacer(modifier = Modifier.width(if (dense) 3.dp else 6.dp))
                     Text(
                         text = plan.title,
                         color = Color.White,
-                        fontSize = fs(if (dense) 9f else 12.5f),
+                        fontSize = headTitleSize,
                         fontWeight = FontWeight.Bold,
                         maxLines = if (h >= 170.dp) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1301,7 +1360,7 @@ private fun PlanFace(
                 if (showChip || showRange) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (showChip) {
-                            PaceChip(text = data.paceText!!, fontSize = fs(8f))
+                            PaceChip(text = data.paceText!!, fontSize = minorSize)
                         }
                         if (showRange) {
                             if (showChip) {
@@ -1310,7 +1369,7 @@ private fun PlanFace(
                             Text(
                                 text = rangeText,
                                 color = Color.White.copy(alpha = 0.66f),
-                                fontSize = fs(8f),
+                                fontSize = minorSize,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -1320,9 +1379,14 @@ private fun PlanFace(
                 }
                 if (showExtra) {
                     Text(
-                        text = "第 $dayIndex/$totalDays 天 · 每日目标 ${plan.dailyGoalMinutes} 分",
+                        // 1 列卡只有 84dp 宽，「每日目标 20 分」会被截成「每日目…」，直接只留天数
+                        text = if (cols == 1) {
+                            "第 $dayIndex/$totalDays 天"
+                        } else {
+                            "第 $dayIndex/$totalDays 天 · 每日目标 ${plan.dailyGoalMinutes} 分"
+                        },
                         color = Color.White.copy(alpha = 0.66f),
-                        fontSize = fs(8f),
+                        fontSize = minorSize,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1331,7 +1395,7 @@ private fun PlanFace(
                     Text(
                         text = plan.note,
                         color = Color.White.copy(alpha = 0.72f),
-                        fontSize = fs(8.5f),
+                        fontSize = minorSize,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1344,28 +1408,43 @@ private fun PlanFace(
                     Text(
                         text = elapsedText,
                         color = Color.White,
-                        fontSize = fs(if (dense) 13f else if (stacked) 20f else 18f),
+                        fontSize = valueSize,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "$percent%",
-                        color = Color.White.copy(alpha = 0.86f),
-                        fontSize = fs(if (dense) 8f else 9.5f),
-                        maxLines = 1
-                    )
+                    // 1 列卡只有 84dp 宽，「12:12:53」已经占满，百分比挪到下面那行
+                    if (!narrow || dense) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            text = "$percent%",
+                            color = Color.White.copy(alpha = 0.86f),
+                            fontSize = minorSize,
+                            maxLines = 1
+                        )
+                    }
                 }
                 // 1×1 一格高，只留「时间 + 百分比 + 进度条 + 按钮」，目标数字交给进度条表达
                 if (!dense) {
-                    Text(
-                        text = "目标 $goalText · $remainText",
-                        color = Color.White.copy(alpha = 0.72f),
-                        fontSize = fs(8f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "目标 $goalText · $remainText",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = minorSize,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (narrow) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "$percent%",
+                                color = Color.White.copy(alpha = 0.86f),
+                                fontSize = minorSize,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
                 ProgressBar(percent = percent, color = Color.White)
                 if (showExtra) {
@@ -1374,20 +1453,28 @@ private fun PlanFace(
                             Text(
                                 text = "计划周期",
                                 color = Color.White.copy(alpha = 0.66f),
-                                fontSize = fs(8f),
+                                fontSize = minorSize,
                                 maxLines = 1
                             )
                             Spacer(modifier = Modifier.weight(1f))
                             Text(
-                                text = "$cyclePercent% · 还剩 $daysLeft 天",
+                                // 窄卡把「还剩 N 天」省掉，不然「计划周期」和它挤成一行会缺字
+                                text = if (cols == 1) {
+                                    "$cyclePercent%"
+                                } else {
+                                    "$cyclePercent% · 还剩 $daysLeft 天"
+                                },
                                 color = Color.White.copy(alpha = 0.66f),
-                                fontSize = fs(8f),
+                                fontSize = minorSize,
                                 maxLines = 1
                             )
                         }
                         ProgressBar(percent = cyclePercent, color = Color.White.copy(alpha = 0.7f))
                     }
                 }
+                // 高卡：数值 / 进度条这一块居中，上下各留一段空白。
+                // 只留上面那一段会让 1×3 / 1×4 的卡片中间空出一个大洞，
+                // 分成两段反而看不出「空」，和标题贴顶的排法也更协调。
                 if (stacked) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
@@ -1534,6 +1621,7 @@ private fun TimerBar(
 private fun TripBoardCard(
     trip: TripEntity,
     stops: List<TripStopEntity>,
+    legs: List<TripLegEntity>,
     cols: Int,
     rows: Int,
     width: Dp,
@@ -1551,11 +1639,46 @@ private fun TripBoardCard(
     val cornerDp = if (width < 100.dp || height < 100.dp) 16.dp else 20.dp
     val shape = RoundedCornerShape(cornerDp)
     val dateFormat = remember { SimpleDateFormat("M/d", Locale.CHINA) }
-    val dateText = if (trip.startDate > 0L && trip.endDate > 0L) {
+    // 日期范围：窄卡只要「11/30–12/2」，大卡再带上出发时刻
+    val shortDateText = if (trip.startDate > 0L && trip.endDate > 0L) {
         "${dateFormat.format(Date(trip.startDate))}–${dateFormat.format(Date(trip.endDate))}"
     } else {
         ""
     }
+    val timeText = "%02d:%02d".format(trip.startMinuteOfDay / 60, trip.startMinuteOfDay % 60)
+    val dateText = if (shortDateText.isEmpty()) {
+        ""
+    } else if (trip.startMinuteOfDay > 0) {
+        "${dateFormat.format(Date(trip.startDate))} $timeText–${dateFormat.format(Date(trip.endDate))}"
+    } else {
+        shortDateText
+    }
+    // 进度要跟着时间走：每 30 秒重算一次，卡片放着不动也能看到进度往前挪
+    var now by remember(trip.id) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(trip.id) {
+        while (true) {
+            delay(30_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    // 第一站的开始时刻 = 行程日期 + 出发时间；有站点时按「停留 + 行驶」逐站推算
+    val startAt = if (trip.startDate > 0L) {
+        trip.startDate + trip.startMinuteOfDay * 60_000L
+    } else {
+        0L
+    }
+    // 站点时长全为 0 时不具备时间线（刚加站、还没填停留/交通），退回按行程日期算；
+    // 出发时刻没设过（0）也按日期比例，避免把「没填时间」误当成 0 点已经走完
+    val hasTimeline = stops.any { it.stayMinutes > 0 } || legs.any { it.durationMinutes > 0 }
+    val cursor = if (stops.isNotEmpty() && trip.startDate > 0L && trip.startMinuteOfDay > 0 && hasTimeline) {
+        tripCursor(stops, legs, startAt, now)
+    } else {
+        null
+    }
+    // 有时间线就用站点级进度（行驶中会落在两站之间）；
+    // 没有站点 / 没设日期时退回「整段行程日期」的比例
+    val progress = cursor?.overall
+        ?: tripProgress(trip.startDate, trip.endDate, trip.startMinuteOfDay, now)
 
     // 拿起时轻轻抬起来：放大一点点 + 一层投影，和手机桌面抓起图标的手感对齐
     val lift by animateFloatAsState(
@@ -1631,73 +1754,113 @@ private fun TripBoardCard(
                 }
 
                 short -> {
-                    // 宽扁卡（3×1 / 4×1）空间够，标签仍浮在右上角；只有 1 列小卡才把标签排到正文下面
+                    // 宽扁卡（1 行 2/3/4 列）空间够，标签仍浮在右上角；只有 1 列小卡才把标签排到正文下面
                     val wideShortCard = w >= 200.dp
                     Column(
+                        // 高度 1 格的宽扁卡：标题/图标贴顶（和右上角标签几乎齐平），
+                        // 四周边距和 1×1 保持一致（8dp），看起来是同一套卡片
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 10.dp, end = 10.dp, top = if (wideShortCard) 24.dp else 8.dp, bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                            .padding(8.dp),
+                        verticalArrangement = if (wideShortCard) {
+                            Arrangement.SpaceBetween
+                        } else {
+                            Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                        },
+                        // 1×1 保持靠左：和 1×2 / 1×3 的左边缘对齐，读起来是一列
+                        horizontalAlignment = Alignment.Start
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = trip.emoji, fontSize = 19.sp)
+                            // 高度只有 1 格的宽扁卡：图标和标题再大一号，整体往上靠；
+                            // 1×1 也提一档（20 / 12.5），和计划卡 1×1 的 18 / 13 是同一眼的量级
+                            Text(text = trip.emoji, fontSize = 20.sp)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = trip.title,
                                 color = Color.White,
-                                fontSize = 11.5.sp,
+                                fontSize = if (wideShortCard) 15.sp else 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                // 宽扁卡右上是「旅行规划」标签，标题不往那儿挤
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = if (wideShortCard) 74.dp else 0.dp)
                             )
                         }
                         // 日期单独占一行：和 emoji 挤在同一行时，1 列窄卡会把「11/30」截成「11/3」
-                        if (dateText.isNotEmpty() && w >= 96.dp) {
+                        // 宽扁卡还要放路线和横向进度，日期就不占这一行了（大卡里仍然有）
+                        if (shortDateText.isNotEmpty() && w >= 96.dp && !wideShortCard) {
                             Text(
-                                text = dateText,
+                                text = shortDateText,
                                 color = Color.White.copy(alpha = 0.72f),
                                 fontSize = 8.5.sp,
                                 maxLines = 1
                             )
                         }
-                        // 宽扁卡（3×1 / 4×1）右边空着一大片，正好横着排一行路线
-                        if (stops.isNotEmpty() && w >= 200.dp) {
-                            Text(
-                                text = stops.joinToString(" → ") { it.name },
-                                color = Color.White.copy(alpha = 0.82f),
-                                fontSize = 8.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        // 宽扁卡（3×1 / 4×1）右边空着一大片，正好横着排一行站点 + 一条连着各站的进度
+                        if (stops.isNotEmpty() && wideShortCard) {
+                            HorizontalTripProgress(
+                                stops = stops,
+                                progress = progress,
+                                phase = cursor?.phase,
+                                maxWidth = w - 16.dp
                             )
                         }
                         // 1 列小卡：标签放在标题 / 日期下面，不跟正文抢上面那一条
-                        if (!wideShortCard) TripBadge(width = w)
+                        if (!wideShortCard) TripBadge(width = w, minSp = 8.5f)
                     }
                 }
 
                 else -> {
+                    // 1 列竖卡（1×2 / 1×3 / 1×4）：标题往上提、emoji 略收，给站点区多留一行；
+                    // 宽 2 格以上（2×2 / 3×2 / …）空间够，图标和标题并到同一行，省下一整行高度
+                    val narrowColumn = w < 150.dp
+                    val wideCard = w >= 200.dp
                     Column(
+                        // 四周边距和 1×1 卡完全一致（8dp）：同一张板子上，
+                        // 大卡与 1×1 的图标/标题左边缘、离上下边框的距离才是同一条线
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 28.dp),
+                            .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text(text = trip.emoji, fontSize = 25.sp)
-                        Text(
-                            text = trip.title,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = if (h >= 160.dp) 3 else 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (dateText.isNotEmpty()) {
+                        if (wideCard) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(text = trip.emoji, fontSize = 24.sp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = trip.title,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    // 右上角浮着「旅行规划」标签，标题不往那儿顶
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 72.dp)
+                                )
+                            }
+                        } else {
+                            Text(text = trip.emoji, fontSize = if (narrowColumn) 22.sp else 25.sp)
                             Text(
-                                text = dateText,
+                                text = trip.title,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = if (h >= 160.dp) 3 else 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (shortDateText.isNotEmpty()) {
+                            // 1 列窄卡放不下「11/21 08:00–11/22」，只留日期范围；宽卡才把出发时刻带上
+                            Text(
+                                text = if (w >= 150.dp) dateText else shortDateText,
                                 color = Color.White.copy(alpha = 0.78f),
                                 fontSize = 10.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         // 卡片够大时把行程地点直接铺出来，不用点进去才知道去哪。
@@ -1720,55 +1883,116 @@ private fun TripBoardCard(
                                     // 不然 1×3 这种细高卡或 4×4 大卡会只剩顶上一小块有内容
                                     val gapDp = ((maxHeight.value - lines * 17f) / (lines - 1).coerceAtLeast(1))
                                         .coerceIn(3f, if (maxHeight >= 240.dp) 26f else 12f)
-                                    Column(
-                                        modifier = Modifier.fillMaxSize(),
-                                        verticalArrangement = Arrangement.spacedBy(gapDp.dp)
-                                    ) {
-                                        stops.take(shown).forEach { stop ->
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.fillMaxWidth().height(17.dp)
-                                            ) {
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier
-                                                        .size(13.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.White.copy(alpha = 0.22f))
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        // 左侧竖着的行程进度：一条时间轴 + 每个地点一枚小圆点，
+                                        // 按「第一站开始时间 + 每站停留 + 行驶」逐站推进，
+                                        // 行驶途中白色实心段会停在两站之间，替代原来的 1/2/3 序号
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .drawBehind {
+                                                    if (shown < 1) return@drawBehind
+                                                    val pitch = 17.dp.toPx() + gapDp.dp.toPx()
+                                                    val firstY = 8.5.dp.toPx()
+                                                    val lastY = firstY + (shown - 1) * pitch
+                                                    val x = 5.dp.toPx()
+                                                    val stroke = 2.dp.toPx()
+                                                    // 站点被截断时把比例折算进可见的这几行，线不会一下填满
+                                                    val frac = progress?.let {
+                                                        if (stops.size > shown) {
+                                                            (it * (stops.size - 1) / (shown - 1).toFloat())
+                                                                .coerceIn(0f, 1f)
+                                                        } else {
+                                                            it
+                                                        }
+                                                    }
+                                                    drawLine(
+                                                        color = Color.White.copy(alpha = 0.22f),
+                                                        start = Offset(x, firstY),
+                                                        end = Offset(x, lastY),
+                                                        strokeWidth = stroke,
+                                                        cap = StrokeCap.Round
+                                                    )
+                                                    if (frac != null && shown > 1) {
+                                                        drawLine(
+                                                            color = Color.White.copy(alpha = 0.9f),
+                                                            start = Offset(x, firstY),
+                                                            end = Offset(x, firstY + (lastY - firstY) * frac),
+                                                            strokeWidth = stroke,
+                                                            cap = StrokeCap.Round
+                                                        )
+                                                    }
+                                                    repeat(shown) { i ->
+                                                        val cy = firstY + i * pitch
+                                                        // 节点是否「已到达」按整条行程的总站数折算，
+                                                        // 这样站点没显示全（末尾有「还有 N 站…」）时位置也准
+                                                        val reached = progress != null &&
+                                                            i.toFloat() / (stops.size - 1).coerceAtLeast(1) <= progress
+                                                        drawCircle(
+                                                            color = if (reached) Color.White
+                                                            else Color.White.copy(alpha = 0.42f),
+                                                            radius = 2.5.dp.toPx(),
+                                                            center = Offset(x, cy)
+                                                        )
+                                                    }
+                                                    // 当前位置：停留时给该站套一圈光晕，行驶时在两站之间画一个行进点
+                                                    if (frac != null && cursor != null) {
+                                                        val cy = firstY + (lastY - firstY) * frac
+                                                        when (cursor.phase) {
+                                                            TripPhase.STAYING, TripPhase.FINISHED -> drawCircle(
+                                                                color = Color.White.copy(alpha = 0.26f),
+                                                                radius = 5.5.dp.toPx(),
+                                                                center = Offset(x, cy)
+                                                            )
+
+                                                            TripPhase.MOVING -> drawCircle(
+                                                                color = Color.White,
+                                                                radius = 3.dp.toPx(),
+                                                                center = Offset(x, cy)
+                                                            )
+
+                                                            TripPhase.NOT_STARTED -> Unit
+                                                        }
+                                                    }
+                                                }
+                                        )
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            verticalArrangement = Arrangement.spacedBy(gapDp.dp)
+                                        ) {
+                                            stops.take(shown).forEach { stop ->
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.fillMaxWidth().height(17.dp)
                                                 ) {
                                                     Text(
-                                                        text = "${stop.sortIndex + 1}",
-                                                        color = Color.White,
-                                                        fontSize = 7.sp,
-                                                        fontWeight = FontWeight.Bold
+                                                        text = stop.name,
+                                                        color = Color.White.copy(alpha = 0.92f),
+                                                        fontSize = 9.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f).padding(start = 14.dp)
                                                     )
-                                                }
-                                                Text(
-                                                    text = stop.name,
-                                                    color = Color.White.copy(alpha = 0.92f),
-                                                    fontSize = 9.5.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f).padding(start = 4.dp)
-                                                )
-                                                // 窄卡（1 列）里名称和分钟会挤在一起，只留名称
-                                                if (stop.stayMinutes > 0 && w >= 118.dp) {
-                                                    Text(
-                                                        text = "${stop.stayMinutes}分",
-                                                        color = Color.White.copy(alpha = 0.6f),
-                                                        fontSize = 8.sp
-                                                    )
+                                                    // 窄卡（1 列）里名称和分钟会挤在一起，只留名称
+                                                    if (stop.stayMinutes > 0 && w >= 118.dp) {
+                                                        Text(
+                                                            text = "${stop.stayMinutes}分",
+                                                            color = Color.White.copy(alpha = 0.6f),
+                                                            fontSize = 8.sp
+                                                        )
+                                                    }
                                                 }
                                             }
-                                        }
-                                        if (showHint) {
-                                            Text(
-                                                text = "还有 ${stops.size - shown} 站…",
-                                                modifier = Modifier.height(17.dp),
-                                                color = Color.White.copy(alpha = 0.6f),
-                                                fontSize = 8.sp,
-                                                maxLines = 1
-                                            )
+                                            if (showHint) {
+                                                Text(
+                                                    text = "还有 ${stops.size - shown} 站…",
+                                                    modifier = Modifier.height(17.dp)
+                                                        .padding(start = 14.dp),
+                                                    color = Color.White.copy(alpha = 0.6f),
+                                                    fontSize = 8.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1782,8 +2006,138 @@ private fun TripBoardCard(
             if (!tiny && (!short || w >= 200.dp)) {
                 TripBadge(
                     width = w,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 10.dp)
+                    // 宽 2 格以上的卡和 1 列竖卡都提一档，别显得太小
+                    minSp = when {
+                        w >= 200.dp -> 10f
+                        w < 150.dp -> 8.5f
+                        else -> 0f
+                    },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 8.dp)
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 横向行程进度：一行站点 + 一条把各站串起来的进程线。
+ *
+ * 每站等宽居中，节点画在每一格的中心正下方，线从首站连到末站，
+ * 白色实心部分表示「按行程时间已经走过」的比例。
+ * 宽度不够时保留前 N-1 站，最后一格写「还有 N 站」，不硬挤成一团。
+ *
+ * @param stops 站点
+ * @param progress 时间进度 0–1；null 表示没设行程时间，只画底纹
+ * @param phase 当前阶段（停留 / 行驶），用来画当前位置的亮点
+ * @param maxWidth 可用宽度（扣掉卡片左右内边距）
+ */
+@Composable
+private fun HorizontalTripProgress(
+    stops: List<TripStopEntity>,
+    progress: Float?,
+    phase: TripPhase?,
+    maxWidth: Dp,
+    modifier: Modifier = Modifier
+) {
+    // 每站至少 34dp，塞不下就退成「前几站 + 剩余站数」
+    val slots = (maxWidth / 34.dp).toInt().coerceAtLeast(2)
+    val hasMore = stops.size > slots
+    val shown = if (hasMore) (slots - 1).coerceAtLeast(1) else stops.size
+    val cells = shown + if (hasMore) 1 else 0
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            stops.take(shown).forEach { stop ->
+                Text(
+                    text = stop.name,
+                    color = Color.White.copy(alpha = 0.86f),
+                    fontSize = 8.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (hasMore) {
+                Text(
+                    text = "还有 ${stops.size - shown} 站",
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 7.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+        ) {
+            if (cells < 1 || shown < 1) return@Canvas
+            val cellW = size.width / cells
+            val y = size.height / 2f
+            val firstX = cellW * 0.5f
+            val lastX = cellW * (shown - 0.5f)
+            val stroke = 2.dp.toPx()
+            // 底纹：从首站连到末站
+            if (shown > 1) {
+                drawLine(
+                    color = Color.White.copy(alpha = 0.22f),
+                    start = Offset(firstX, y),
+                    end = Offset(lastX, y),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+            }
+            // 时间比例折算到可见站点的跨度上，站点被截断时也不会一下填满
+            val frac = progress?.let {
+                if (stops.size > shown) {
+                    (it * (stops.size - 1) / (shown - 1).coerceAtLeast(1)).coerceIn(0f, 1f)
+                } else {
+                    it
+                }
+            }
+            if (frac != null && shown > 1) {
+                drawLine(
+                    color = Color.White.copy(alpha = 0.9f),
+                    start = Offset(firstX, y),
+                    end = Offset(firstX + (lastX - firstX) * frac, y),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+            }
+            repeat(shown) { i ->
+                val reached = when {
+                    frac == null -> false
+                    shown == 1 -> frac >= 0.5f
+                    else -> i.toFloat() / (shown - 1) <= frac
+                }
+                drawCircle(
+                    color = if (reached) Color.White else Color.White.copy(alpha = 0.42f),
+                    radius = 2.2.dp.toPx(),
+                    center = Offset(firstX + i * cellW, y)
+                )
+            }
+            // 当前位置：停留时套一圈光晕，行驶时在两站之间画一个行进点
+            if (frac != null && phase != null) {
+                val cx = firstX + (lastX - firstX) * frac
+                when (phase) {
+                    TripPhase.STAYING, TripPhase.FINISHED -> drawCircle(
+                        color = Color.White.copy(alpha = 0.26f),
+                        radius = 5.dp.toPx(),
+                        center = Offset(cx, y)
+                    )
+
+                    TripPhase.MOVING -> drawCircle(
+                        color = Color.White,
+                        radius = 2.8.dp.toPx(),
+                        center = Offset(cx, y)
+                    )
+
+                    TripPhase.NOT_STARTED -> Unit
+                }
             }
         }
     }
@@ -1795,14 +2149,16 @@ private fun TripBoardCard(
  * 字号按卡片宽度退三档，保证 1 列窄卡上也放得下。
  *
  * @param width 卡片宽度，用来决定字号与左右留白
+ * @param minSp 最小字号（1 列竖卡传 8.5sp 提一档，1×1 小卡保持默认）
  */
 @Composable
-private fun TripBadge(width: Dp, modifier: Modifier = Modifier) {
-    val sp = when {
+private fun TripBadge(width: Dp, modifier: Modifier = Modifier, minSp: Float = 0f) {
+    val base = when {
         width >= 150.dp -> 8.5f
         width >= 110.dp -> 7.5f
         else -> 6.5f
     }
+    val sp = maxOf(base, minSp)
     val padH = if (width >= 110.dp) 8.dp else 5.dp
     Box(
         contentAlignment = Alignment.Center,
@@ -1860,21 +2216,27 @@ private fun Modifier.edgeGlow(): Modifier = drawBehind {
  * @param base 计划主色
  * @param deep 计划深色
  * @param cornerDp 圆角大小
+ * @param haze 白雾强度（1 = 标准，计划卡传 0.55：压深之后白雾太浓会把彩色洗成土色）
+ * @param lumaCap 渐变底的亮度上限（1 = 不限；计划卡传 0.42，和行程卡那个深蓝同档）
  */
 private fun Modifier.glassCard(
     base: Color,
     deep: Color,
-    cornerDp: Dp
+    cornerDp: Dp,
+    haze: Float = 1f,
+    lumaCap: Float = 1f
 ): Modifier = drawBehind {
     val corner = CornerRadius(cornerDp.toPx(), cornerDp.toPx())
     // 底色提鲜艳：提高饱和度与亮度，白字仍然压得住
     // 鲜艳但不发白：底色略压、白雾与高光都收着用，保证白字对比
-    val top = vibrantColor(base).let {
-        Color(it.red * 0.92f, it.green * 0.92f, it.blue * 0.92f)
-    }
-    val bottom = vibrantColor(base).let {
-        Color(it.red * 0.74f, it.green * 0.74f, it.blue * 0.74f)
-    }
+    // lumaCap < 1 时再把渐变两端压到同一亮度上限（计划卡用，见 [lumaCapColor]）
+    val vivid = vibrantColor(base)
+    fun shade(k: Float): Color = lumaCapColor(
+        color = Color(vivid.red * k, vivid.green * k, vivid.blue * k),
+        cap = lumaCap
+    )
+    val top = shade(0.92f)
+    val bottom = shade(0.74f)
     drawRoundRect(
         brush = Brush.verticalGradient(
             listOf(top.copy(alpha = 0.95f), bottom.copy(alpha = 0.90f))
@@ -1884,7 +2246,7 @@ private fun Modifier.glassCard(
     drawRoundRect(
         brush = Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.07f),
+                Color.White.copy(alpha = 0.07f * haze),
                 Color.White.copy(alpha = 0.0f),
                 Color.Black.copy(alpha = 0.20f)
             )
@@ -1893,7 +2255,7 @@ private fun Modifier.glassCard(
     )
     drawRoundRect(
         brush = Brush.radialGradient(
-            colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+            colors = listOf(Color.White.copy(alpha = 0.10f * haze), Color.Transparent),
             center = Offset(size.width * 0.12f, -size.height * 0.08f),
             radius = size.maxDimension * 0.72f
         ),
@@ -2148,4 +2510,23 @@ private fun vibrantColor(color: Color): Color {
     hsv[1] = (hsv[1] * 1.35f).coerceAtMost(1f)
     hsv[2] = (hsv[2] * 1.10f).coerceAtMost(1f)
     return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+/**
+ * 把颜色的感知亮度（Rec.709 luma）压到上限以内，色相与饱和度比例不变。
+ *
+ * 计划卡和行程卡走同一套 [glassCard]，但计划色里的青（#00ACC1）、橙（#FB8C00）
+ * 本身就是高明度色，渲染出来比行程卡那个深蓝亮一大截，看着像「荧光」。
+ * 这里只压亮度、不调色相：[cap] ≥ 1 时原样返回（行程卡就传 1f）。
+ *
+ * @param color 待处理颜色
+ * @param cap 亮度上限（0–1）
+ * @return 亮度不高于上限的颜色
+ */
+private fun lumaCapColor(color: Color, cap: Float): Color {
+    if (cap >= 1f) return color
+    val luma = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue
+    if (luma <= cap) return color
+    val k = cap / luma
+    return Color(color.red * k, color.green * k, color.blue * k, color.alpha)
 }

@@ -7,6 +7,7 @@ import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.PlanLogEntity
 import com.focuslist.app.data.local.entity.QuickNoteEntity
 import com.focuslist.app.data.local.entity.TripEntity
+import com.focuslist.app.data.local.entity.TripLegEntity
 import com.focuslist.app.data.local.entity.TripStopEntity
 import com.focuslist.app.data.repo.NoteRepository
 import com.focuslist.app.data.repo.PlanRepository
@@ -43,6 +44,7 @@ import java.util.Locale
  * @property plans 全部未归档计划（前端按天过滤生效范围）
  * @property trips 全部旅游行程（startDate>0 且落在该天的才显示到日历）
  * @property tripStops 行程地点：tripId -> 按顺序排好的站点列表
+ * @property tripLegs 行程交通：tripId -> 站间交通列表（用来算停留 / 行驶时间线）
  * @property monthLogs 当前网格区间内的累计记录
  * @property selectedDay 选中日期（0 点）；null 表示日历展开状态
  * @property timers 并行秒表 Map：planId -> 条目（运行中或已暂停）
@@ -55,6 +57,7 @@ data class HomeUiState(
     val plans: List<PlanEntity> = emptyList(),
     val trips: List<TripEntity> = emptyList(),
     val tripStops: Map<Long, List<TripStopEntity>> = emptyMap(),
+    val tripLegs: Map<Long, List<TripLegEntity>> = emptyMap(),
     val monthLogs: List<PlanLogEntity> = emptyList(),
     val selectedDay: Long? = null,
     val timers: Map<Long, PlanTimerEntry> = emptyMap()
@@ -305,6 +308,8 @@ class HomeViewModel(
         state.copy(trips = trips)
     }.combine(tripRepository.observeAllStops()) { state, stops ->
         state.copy(tripStops = stops.groupBy { it.tripId })
+    }.combine(tripRepository.observeAllLegs()) { state, legs ->
+        state.copy(tripLegs = legs.groupBy { it.tripId })
     }.combine(selectedDay) { state, day ->
         state.copy(selectedDay = day)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())

@@ -205,6 +205,7 @@ data class BackupAchievement(
  * @property note 备注
  * @property startDate 起始日 0 点时间戳；0 表示未设置
  * @property endDate 结束日 0 点时间戳；0 表示未设置
+ * @property startMinuteOfDay 出发时刻（当天第几分钟）
  * @property cardSize 旧版卡片尺寸编码
  * @property cardCols 占列数（1-4）
  * @property cardRows 占行数（1-4）
@@ -222,6 +223,7 @@ data class BackupTrip(
     val note: String = "",
     val startDate: Long = 0L,
     val endDate: Long = 0L,
+    val startMinuteOfDay: Int = 0,
     val cardSize: Int = 3,
     val cardCols: Int = 0,
     val cardRows: Int = 0,

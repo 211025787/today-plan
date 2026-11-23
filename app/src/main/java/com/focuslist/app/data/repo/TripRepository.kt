@@ -74,6 +74,9 @@ class TripRepository(private val db: AppDatabase) {
     /** 观察全部站点（全局搜索用）。 */
     fun observeAllStops(): Flow<List<TripStopEntity>> = dao.observeAllStops()
 
+    /** 观察全部站间交通（首页卡片推算行程进度用）。 */
+    fun observeAllLegs(): Flow<List<TripLegEntity>> = dao.observeAllLegs()
+
     /**
      * 观察一条行程的交通段。
      *
@@ -91,6 +94,7 @@ class TripRepository(private val db: AppDatabase) {
      * @param note 备注
      * @param startDate 起始日 0 点时间戳；0 表示未设置
      * @param endDate 结束日 0 点时间戳；0 表示未设置
+     * @param startMinuteOfDay 出发时刻（当天第几分钟，0-1439）
      * @return 新行程 ID
      */
     suspend fun createTrip(
@@ -99,7 +103,8 @@ class TripRepository(private val db: AppDatabase) {
         colorHex: String = "#4772FA",
         note: String = "",
         startDate: Long = 0L,
-        endDate: Long = 0L
+        endDate: Long = 0L,
+        startMinuteOfDay: Int = 0
     ): Long {
         val now = System.currentTimeMillis()
         return dao.insertTrip(
@@ -110,6 +115,7 @@ class TripRepository(private val db: AppDatabase) {
                 note = note,
                 startDate = startDate,
                 endDate = endDate,
+                startMinuteOfDay = startMinuteOfDay,
                 createdAt = now,
                 updatedAt = now
             )

@@ -175,6 +175,17 @@ private val MIGRATION_11_12 = object : Migration(11, 12) {
 }
 
 /**
+ * v12 → v13：行程增加出发时刻（当天第几分钟），
+ * 卡片上的行程进度条可以按真实出发时间推进，而不是一律从 0 点算。
+ * 旧行程默认 0（0 点出发），进度表现与升级前一致。
+ */
+private val MIGRATION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE trips ADD COLUMN startMinuteOfDay INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/**
  * 应用本地数据库（Room）：业务数据全部保存在设备。
  *
  * 除了旅游规划的底图瓦片与真实路线按需联网外，应用不发起其它网络请求，
@@ -193,6 +204,7 @@ private val MIGRATION_11_12 = object : Migration(11, 12) {
  * - v10：卡片增加叠放时间戳，缩放/移动后保持最新卡片置顶
  * - v11：移除习惯打卡页，删除习惯与打卡表
  * - v12：计划增加执行日规则（周几多选 / 仅工作日 / 仅休息日）
+ * - v13：行程增加出发时刻，行程进度条按真实开始时间推进
  */
 @Database(
     entities = [
@@ -209,7 +221,7 @@ private val MIGRATION_11_12 = object : Migration(11, 12) {
         TripStopEntity::class,
         TripLegEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -279,7 +291,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun get(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, DB_NAME)
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

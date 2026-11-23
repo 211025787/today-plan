@@ -59,7 +59,7 @@ fun BackupAttachment.toEntity(): NoteAttachmentEntity =
 
 fun BackupTrip.toEntity(): TripEntity = TripEntity(
     id = id, title = title, emoji = emoji, colorHex = colorHex, note = note,
-    startDate = startDate, endDate = endDate,
+    startDate = startDate, endDate = endDate, startMinuteOfDay = startMinuteOfDay,
     cardSize = cardSize, cardCols = cardCols, cardRows = cardRows,
     cardX = cardX, cardY = cardY, cardZ = cardZ,
     createdAt = createdAt, updatedAt = updatedAt

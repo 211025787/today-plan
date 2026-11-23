@@ -1,19 +1,45 @@
 package com.focuslist.app.ui.common
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerState
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.util.Calendar
 
 /**
@@ -43,15 +69,21 @@ fun DatePickerDialogWrapper(initialMillis: Long?, onDismiss: () -> Unit, onConfi
 }
 
 /**
- * 时间选择对话框封装。
+ * 时钟轮盘式时间选择（Material3 的 `TimePicker`），保留给需要表盘的地方。
  *
  * @param initialMillis 提供初始时分的时间戳；null 表示 09:00
  * @param onDismiss 取消回调
  * @param onConfirm 确认回调，参数为（小时, 分钟）
+ * @param title 对话框标题
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimePickerDialogWrapper(initialMillis: Long?, onDismiss: () -> Unit, onConfirm: (Int, Int) -> Unit) {
+fun TimePickerDialogWrapper(
+    initialMillis: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+    title: String = "选择时间"
+) {
     val cal = Calendar.getInstance()
     if (initialMillis != null) {
         cal.timeInMillis = initialMillis
@@ -59,27 +91,161 @@ fun TimePickerDialogWrapper(initialMillis: Long?, onDismiss: () -> Unit, onConfi
         cal.set(Calendar.HOUR_OF_DAY, 9)
         cal.set(Calendar.MINUTE, 0)
     }
-    var hour by remember { mutableIntStateOf(cal.get(Calendar.HOUR_OF_DAY)) }
-    var minute by remember { mutableIntStateOf(cal.get(Calendar.MINUTE)) }
-    val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = true)
+    val initialHour = cal.get(Calendar.HOUR_OF_DAY)
+    val initialMinute = cal.get(Calendar.MINUTE)
+    // 用 remember 而不是 rememberSaveable：下次再打开时应当回到传入的时间，
+    // 而不是沿用上一次在这个页面选过的时/分
+    val state = remember(initialMillis, initialHour, initialMinute) {
+        TimePickerState(initialHour = initialHour, initialMinute = initialMinute, is24Hour = true)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("选择时间") },
+        title = { Text(title) },
         text = {
             TimePicker(state = state)
         },
         confirmButton = {
-            TextButton(onClick = {
-                hour = state.hour
-                minute = state.minute
-                onConfirm(state.hour, state.minute)
-            }) { Text("确定") }
+            TextButton(onClick = { onConfirm(state.hour, state.minute) }) { Text("确定") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+/**
+ * 滚轮式时间选择：上下滑动时 / 分两列数字，中间一行高亮。
+ *
+ * 比表盘更适合「几点出发」这种只需要精确到分的设置：
+ * 不用转圈对准，直接上下滚，停下自动吸附到最近的数字。
+ *
+ * @param initialHour 初始小时（0-23）
+ * @param initialMinute 初始分钟（0-59）
+ * @param onDismiss 取消回调
+ * @param onConfirm 确认回调，参数为（小时, 分钟）
+ * @param title 对话框标题
+ */
+@Composable
+fun WheelTimePickerDialog(
+    initialHour: Int,
+    initialMinute: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+    title: String = "选择时间"
+) {
+    var hour by remember { mutableIntStateOf(initialHour.coerceIn(0, 23)) }
+    var minute by remember { mutableIntStateOf(initialMinute.coerceIn(0, 59)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                WheelColumn(
+                    values = 0..23,
+                    selected = hour,
+                    onSelected = { hour = it }
+                )
+                Text(
+                    text = ":",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+                WheelColumn(
+                    values = 0..59,
+                    selected = minute,
+                    onSelected = { minute = it }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(hour, minute) }) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+/**
+ * 单列数字滚轮：可视 5 行，中间一行是选中值。
+ *
+ * @param values 数字范围
+ * @param selected 初始选中值
+ * @param onSelected 停止滚动后回调当前值
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WheelColumn(
+    values: IntRange,
+    selected: Int,
+    onSelected: (Int) -> Unit
+) {
+    val itemHeight = 40.dp
+    val visibleCount = 5
+    // 用 remember 而不是 rememberLazyListState：每次打开都从传入的时分开始，
+    // 不沿用上一次在这个页面滚到的位置
+    val state = remember {
+        LazyListState(firstVisibleItemIndex = (selected - values.first).coerceAtLeast(0))
+    }
+    val snap = rememberSnapFlingBehavior(lazyListState = state)
+    // 滚动停下后把「第一行可见项」当选中值（contentPadding 让它正好落在中间高亮行）
+    LaunchedEffect(state) {
+        snapshotFlow { state.firstVisibleItemIndex }
+            .collect { index ->
+                onSelected((values.first + index).coerceIn(values.first, values.last))
+            }
+    }
+    Box(
+        modifier = Modifier
+            .width(76.dp)
+            .height(itemHeight * visibleCount)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f))
+    ) {
+        // 中间高亮带
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .height(itemHeight)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+        )
+        LazyColumn(
+            state = state,
+            flingBehavior = snap,
+            contentPadding = PaddingValues(vertical = itemHeight * (visibleCount / 2)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(values.toList()) { value ->
+                val active = value == selected
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(itemHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "%02d".format(value),
+                        fontSize = if (active) 23.sp else 18.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        color = if (active) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        }
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**

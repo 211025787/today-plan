@@ -15,6 +15,7 @@ import com.focuslist.app.util.TravelMode
  * @property note 备注
  * @property startDate 行程起始日 0 点时间戳（毫秒）；0 表示未设置，不显示到日历
  * @property endDate 行程结束日 0 点时间戳（毫秒）；0 表示未设置
+ * @property startMinuteOfDay 出发时刻（当天第几分钟，0-1439）；0 表示从 0 点算起
  * @property cardSize 旧版卡片尺寸编码：0=1×1, 1=1×2, 2=2×1, 3=2×2；仅用于旧数据兜底
  * @property cardCols 卡片占列数（1-4；0 表示沿用 cardSize）
  * @property cardRows 卡片占行数（1-4；0 表示沿用 cardSize）
@@ -33,6 +34,7 @@ data class TripEntity(
     val note: String = "",
     val startDate: Long = 0L,
     val endDate: Long = 0L,
+    val startMinuteOfDay: Int = 0,
     val cardSize: Int = 3,
     val cardCols: Int = 0,
     val cardRows: Int = 0,
