@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.settings
+package com.focuslist.app.ui.settings
 
 import android.content.Intent
 import android.net.Uri
@@ -145,8 +145,8 @@ fun CapsuleSettingsScreen(container: AppContainer, onBack: () -> Unit) {
     ) { padding ->
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
+                .fillMaxSize().padding(padding)
+                
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp)
@@ -336,7 +336,7 @@ fun CapsuleSettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 }
             }
         }
-    }
+}
 }
 
 /**

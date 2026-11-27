@@ -40,7 +40,7 @@ fun BackupTag.toEntity(): TagEntity =
     TagEntity(id = id, name = name, colorHex = colorHex, createdAt = createdAt)
 
 fun BackupPlan.toEntity(): PlanEntity = PlanEntity(
-    id = id, title = title, icon = icon, colorHex = colorHex,
+    id = id, title = title, icon = icon, category = category, colorHex = colorHex,
     dailyGoalMinutes = dailyGoalMinutes, startDate = startDate, endDate = endDate,
     weekdaysMask = weekdaysMask, dayRule = dayRule,
     note = note, archived = archived, sortOrder = sortOrder,

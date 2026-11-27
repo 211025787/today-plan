@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.parseThemeColor
+import com.focuslist.app.ui.plan.PlanIconView
 import com.focuslist.app.util.DateUtils
 import com.focuslist.app.util.Graduation
 import com.focuslist.app.util.GraduationPlan
@@ -137,7 +138,11 @@ private fun GraduationRow(
                 .background(color.copy(alpha = 0.16f))
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            Text(text = report.plan.icon, style = MaterialTheme.typography.titleMedium)
+            PlanIconView(
+                            icon = report.plan.icon,
+                            size = 22.dp,
+                            tint = report.plan.let { parseThemeColor(it.colorHex) }
+                        )
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {

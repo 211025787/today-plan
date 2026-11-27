@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.settings
+package com.focuslist.app.ui.settings
 
 import android.content.Intent
 import android.media.RingtoneManager
@@ -47,6 +47,8 @@ import com.focuslist.app.data.prefs.PLAN_TONE_CHIME
 import com.focuslist.app.data.prefs.PLAN_TONE_FILE
 import com.focuslist.app.data.prefs.PLAN_TONE_SYSTEM
 
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.ChimePlayer
 import com.focuslist.app.ui.common.TonePlayer
 import java.io.File
@@ -84,7 +86,7 @@ fun RingtonePickerSheet(
     onPick: (kind: String, value: String, name: String, durationMs: Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppSheet(onDismissRequest = onDismiss) {
         RingtonePickerContent(tone = tone, onPick = onPick)
     }
 }

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
+import com.focuslist.app.ui.plan.planIconEmoji
 import com.focuslist.app.FocusListApp
 import com.focuslist.app.MainActivity
 import com.focuslist.app.R
@@ -167,7 +168,7 @@ internal object PlanWidgetRender {
             if (index < shown.size) {
                 val card = shown[index]
                 views.setViewVisibility(row, View.VISIBLE)
-                views.setTextViewText(wideIcons[index], card.icon)
+                views.setTextViewText(wideIcons[index], planIconEmoji(card.icon))
                 views.setTextViewText(wideTitles[index], card.title)
                 views.setTextViewText(widePercents[index], "${card.percent}%")
             } else {
@@ -203,7 +204,7 @@ internal object PlanWidgetRender {
             if (index < shown.size) {
                 val card = shown[index]
                 views.setViewVisibility(row, View.VISIBLE)
-                views.setTextViewText(tallIcons[index], card.icon)
+                views.setTextViewText(tallIcons[index], planIconEmoji(card.icon))
                 views.setTextViewText(tallTitles[index], card.title)
                 views.setTextViewText(tallPercents[index], "${card.percent}%")
             } else {

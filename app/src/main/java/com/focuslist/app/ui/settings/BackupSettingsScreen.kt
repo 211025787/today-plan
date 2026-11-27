@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.settings
+package com.focuslist.app.ui.settings
 
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,6 +33,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.focuslist.app.AppContainer
 import com.focuslist.app.data.backup.BackupCodec
 import com.focuslist.app.data.backup.BackupPayload
+import com.focuslist.app.ui.common.AppDialog
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.util.BackupHealth
 import com.focuslist.app.util.BackupNames
@@ -219,7 +221,7 @@ fun BackupSettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 "未知时间"
             }
         }
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { pendingImport = null },
             title = { Text("导入备份") },
             text = {

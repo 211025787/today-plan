@@ -29,16 +29,16 @@ val IosLightBackground = Color(0xFFF2F2F7)
 val IosDarkBackground = Color(0xFF000000)
 
 /** 玻璃卡片浅色填充：半透明白 */
-val GlassLightFill = Color(0x99FFFFFF)
+val GlassLightFill = Color(0x94FFFFFF)
 
 /** 玻璃卡片深色填充：半透明深灰 */
-val GlassDarkFill = Color(0x662C2C2E)
+val GlassDarkFill = Color(0x1AFFFFFF)
 
 /** 玻璃高光描边（浅色） */
-val GlassLightBorder = Color(0x80FFFFFF)
+val GlassLightBorder = Color(0xB8FFFFFF)
 
 /** 玻璃高光描边（深色） */
-val GlassDarkBorder = Color(0x33FFFFFF)
+val GlassDarkBorder = Color(0x4DFFFFFF)
 
 /** 可选主题色列表（名称 + 色值），对齐滴答清单的多彩主题 */
 val ThemeColors: List<Pair<String, String>> = listOf(
@@ -86,11 +86,18 @@ fun FocusListTheme(themeMode: String = "SYSTEM", themeColorHex: String = "#4772F
             onPrimaryContainer = Color.White,
             secondary = AmberAccent,
             background = IosDarkBackground,
-            surface = Color(0xFF1C1C1E),
+            // 毛玻璃弹窗 / 底部弹层 / 菜单统一吃 surface 系列：
+            // 半透明 + 背后鲜艳色斑透出来，才有 frosted glass 的观感。
+            surface = Color(0xFF1C1C1E).copy(alpha = 0.92f),
+            surfaceContainerLowest = Color(0xFF14141A).copy(alpha = 0.94f),
+            surfaceContainerLow = Color(0xFF1C1C1E).copy(alpha = 0.92f),
+            surfaceContainer = Color(0xFF1F1F24).copy(alpha = 0.90f),
+            surfaceContainerHigh = Color(0xFF232329).copy(alpha = 0.88f),
+            surfaceContainerHighest = Color(0xFF26262C).copy(alpha = 0.86f),
             onBackground = Color(0xFFF2F2F7),
             onSurface = Color(0xFFF2F2F7),
             onSurfaceVariant = Color(0xFF98989F),
-            surfaceVariant = Color(0xFF2C2C2E),
+            surfaceVariant = Color(0xFF2C2C2E).copy(alpha = 0.80f),
             outline = Color(0xFF48484A)
         )
     } else {
@@ -101,12 +108,18 @@ fun FocusListTheme(themeMode: String = "SYSTEM", themeColorHex: String = "#4772F
             onPrimaryContainer = primary,
             secondary = AmberAccent,
             background = IosLightBackground,
-            surface = Color.White,
+            // 同上：浅色下用「白 0.16~0.30」的半透明表面，弹窗/弹层/菜单都是玻璃
+            surface = Color.White.copy(alpha = 0.84f),
+            surfaceContainerLowest = Color.White.copy(alpha = 0.82f),
+            surfaceContainerLow = Color.White.copy(alpha = 0.86f),
+            surfaceContainer = Color.White.copy(alpha = 0.87f),
+            surfaceContainerHigh = Color.White.copy(alpha = 0.89f),
+            surfaceContainerHighest = Color.White.copy(alpha = 0.91f),
             onBackground = Color(0xFF1C1C1E),
             onSurface = Color(0xFF1C1C1E),
             onSurfaceVariant = Color(0xFF8A8A8E),
-            surfaceVariant = Color(0xFFE5E5EA),
-            outline = Color(0xFFD1D1D6)
+            surfaceVariant = Color.White.copy(alpha = 0.45f),
+            outline = Color(0xFFD1D1D6).copy(alpha = 0.7f)
         )
     }
     MaterialTheme(colorScheme = colorScheme, content = content)

@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.common
+package com.focuslist.app.ui.common
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -80,7 +82,15 @@ fun GlassDockBar(items: List<DockItem>, currentRoute: String?, onSelect: (DockIt
                 .height(72.dp)
                 .navigationBarsPadding()
                 .offset(y = (-16).dp, x = dockShift)
-                .glass(cornerRadius = 36.dp)
+                .shadow(
+                    elevation = 12.dp,
+                    shape = RoundedCornerShape(36.dp),
+                    clip = false,
+                    ambientColor = Color(0xFF6C7BA8).copy(alpha = 0.10f),
+                    spotColor = Color(0xFF6C7BA8).copy(alpha = 0.14f)
+                )
+                // 只给很薄一层白色，让底下的梦幻背景透出来，形成半透明玻璃胶囊
+                .glass(cornerRadius = 36.dp, fillAlpha = 0.30f)
                 .padding(horizontal = 8.dp)
         ) {
             items.forEach { item ->

@@ -1,6 +1,8 @@
-﻿package com.focuslist.app.ui.plan
+package com.focuslist.app.ui.plan
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +12,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,9 +22,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.ui.graphics.SolidColor
+import com.focuslist.app.ui.common.DateRangePickerDialogWrapper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -39,7 +54,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.focuslist.app.data.local.entity.PlanEntity
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.DatePickerDialogWrapper
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.parseThemeColor
@@ -47,6 +65,7 @@ import com.focuslist.app.util.DateUtils
 import com.focuslist.app.util.DayRule
 import com.focuslist.app.util.PlanSchedule
 import com.focuslist.app.util.PlanAdvice
+import com.focuslist.app.util.PlanCategory
 import com.focuslist.app.util.PlanTemplate
 import com.focuslist.app.util.PlanTemplates
 import com.focuslist.app.util.WeekdayMask
@@ -117,6 +136,7 @@ fun AddPlanSheet(
     var title by remember { mutableStateOf("") }
     var icon by remember { mutableStateOf(PlanIconPool.first()) }
     var colorHex by remember { mutableStateOf(PlanColorPool.first()) }
+    var category by remember { mutableStateOf(PlanCategory.OTHER) }
     var goalMinutes by remember { mutableIntStateOf(30) }
     // 默认生效范围：今天起 30 天
     var startDate by remember { mutableStateOf(DateUtils.startOfDay(System.currentTimeMillis())) }
@@ -126,7 +146,6 @@ fun AddPlanSheet(
     var weekdaysMask by remember { mutableIntStateOf(WeekdayMask.NONE) }
 
     // 日期选择器目标：true 改开始，false 改结束
-    var pickingStart by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     // 区间保证正序，用户把结束选到开始之前也能正常保存
@@ -159,7 +178,7 @@ fun AddPlanSheet(
         // 表单较高，直接完全展开，不要停在半屏还要再滑一下
         skipPartiallyExpanded = true
     )
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    AppSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -176,6 +195,7 @@ fun AddPlanSheet(
                     title = template.title
                     icon = if (template.icon in PlanIconPool) template.icon else PlanIconPool.first()
                     colorHex = template.colorHex
+                    category = PlanCategory.fromAdvice(PlanAdvice.suggest(template.title)?.category)
                     goalMinutes = template.dailyMinutes
                     val (start, end) = PlanTemplates.range(template.durationDays, System.currentTimeMillis())
                     startDate = start
@@ -184,29 +204,114 @@ fun AddPlanSheet(
                 onDelete = onDeleteTemplate
             )
 
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                placeholder = { Text("计划名称，如：健身 / 学习英语") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // 图标选择
-            Text("图标", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                PlanIconPool.forEach { emoji ->
-                    Text(
-                        text = emoji,
-                        style = if (emoji == icon) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (emoji == icon) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-                            )
-                            .clickable { icon = emoji }
-                            .padding(4.dp)
+            // 名称输入：玻璃胶囊输入区，弱化边框、只留内高光，和弹层整体是一块玻璃
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.50f))
+                    .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 15.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (title.isEmpty()) {
+                        Text(
+                            text = "计划名称，如：健身 / 学习英语",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                        )
+                    }
+                    BasicTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+
+            // 分类选择：日期单元格显示分类徽标，并使用分类色绘制独立进度条。
+            Text("分类", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PlanCategory.entries.forEach { item ->
+                    val selected = category == item
+                    val categoryColor = parseThemeColor(item.colorHex)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) {
+                                    categoryColor.copy(alpha = 0.18f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+                                }
+                            )
+                            .clickable { category = item }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        // 分类色小圆点 + 分类名：原来拼「运 运动」会重复一个字，看着像错字
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(categoryColor)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) categoryColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                        )
+                    }
+                }
+            }
+
+            // 图标选择：6 列网格，每个图标一个等大的圆底，选中一档用主题色淡底 + 描边
+            Text("图标", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // 图标：铺满 6 列、固定显示两行，剩下的上下滑动看
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(6),
+                modifier = Modifier.fillMaxWidth().height(84.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(PlanIconOptions.size) { index ->
+                    val option = PlanIconOptions[index]
+                    val picked = option.key == icon
+                    val primary = MaterialTheme.colorScheme.primary
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (picked) primary.copy(alpha = 0.12f) else Color.Transparent)
+                            .then(
+                                if (picked) Modifier.border(1.5.dp, primary, CircleShape) else Modifier
+                            )
+                            .clickable { icon = option.key }
+                    ) {
+                        PlanIconBadge(
+                            icon = option.key,
+                            side = 28.dp,
+                            tint = parseThemeColor(option.tintHex)
+                        )
+                    }
                 }
             }
 
@@ -230,29 +335,94 @@ fun AddPlanSheet(
                 }
             }
 
-            // 每日目标时长
+            // 每日目标时长：自绘轨道 + 大圆手柄，拖到手边就能看出当前值
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("每日目标时长", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.weight(1f))
-                Text("$goalMinutes 分钟", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = "$goalMinutes",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = " 分钟",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                )
             }
+            val accent = MaterialTheme.colorScheme.primary
             Slider(
                 value = goalMinutes.toFloat(),
                 onValueChange = { goalMinutes = (it / 5f).roundToInt() * 5 },
-                valueRange = PlanTemplates.MIN_MINUTES.toFloat()..PlanTemplates.MAX_MINUTES.toFloat()
+                valueRange = PlanTemplates.MIN_MINUTES.toFloat()..PlanTemplates.MAX_MINUTES.toFloat(),
+                modifier = Modifier.fillMaxWidth().height(36.dp),
+                thumb = {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .shadow(8.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(2.5.dp, accent, CircleShape)
+                    )
+                },
+                track = { sliderState ->
+                    val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start)
+                        .coerceAtLeast(0.001f)
+                    val frac = ((sliderState.value - sliderState.valueRange.start) / span).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(frac)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(accent.copy(alpha = 0.65f), accent)
+                                    )
+                                )
+                        )
+                    }
+                }
             )
 
             // 生效日期范围
             Text("执行日期范围", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DateChip(label = "开始：${dayFormat.format(Date(startDate))}") {
-                    pickingStart = true
-                    showDatePicker = true
-                }
-                DateChip(label = "结束：${dayFormat.format(Date(endDate))}") {
-                    pickingStart = false
-                    showDatePicker = true
-                }
+            // 点一次直接选整段：日期范围选择器可以一次拖出起止两天
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.45f))
+                    .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                    .clickable { showDatePicker = true }
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DateRange,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "${dayFormat.format(Date(startDate))} – ${dayFormat.format(Date(endDate))}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "选择范围",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
 
             // 重复规则：决定范围里哪些天真的要执行
@@ -382,6 +552,7 @@ fun AddPlanSheet(
                             PlanEntity(
                                 title = title.trim(),
                                 icon = icon,
+                                category = category.storageKey,
                                 colorHex = colorHex,
                                 dailyGoalMinutes = goalMinutes,
                                 startDate = rangeStart,
@@ -407,16 +578,15 @@ fun AddPlanSheet(
     }
 
     if (showDatePicker) {
-        DatePickerDialogWrapper(
-            initialMillis = if (pickingStart) startDate else endDate,
+        DateRangePickerDialogWrapper(
+            initialStart = startDate,
+            initialEnd = endDate,
             onDismiss = { showDatePicker = false },
-            onConfirm = { picked ->
-                val day = DateUtils.startOfDay(picked)
-                if (pickingStart) {
-                    startDate = day
-                } else {
-                    endDate = day
-                }
+            onConfirm = { start, end ->
+                val s0 = DateUtils.startOfDay(minOf(start, end))
+                val e0 = DateUtils.startOfDay(maxOf(start, end))
+                startDate = s0
+                endDate = e0
                 showDatePicker = false
             }
         )

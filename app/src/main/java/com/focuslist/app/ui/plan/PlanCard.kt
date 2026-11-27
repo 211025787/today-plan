@@ -8,5 +8,5 @@ val PlanColorPool: List<String> = listOf(
     "#FB8C00", "#00ACC1", "#EC407A", "#5C6BC0"
 )
 
-/** 计划图标池 */
-val PlanIconPool: List<String> = listOf("🎯", "💪", "📚", "🌍", "🎧", "🧘", "✍️", "🏃", "💻", "🎨")
+/** 计划图标池：存的是 [PlanIconOptions] 里的 key，渲染走 [planIconVector] / [PlanIconView]。 */
+val PlanIconPool: List<String> = PlanIconOptions.map { it.key }

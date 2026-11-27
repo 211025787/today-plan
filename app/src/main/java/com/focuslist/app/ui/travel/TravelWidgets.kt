@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.focuslist.app.ui.common.glass
 import androidx.compose.ui.unit.sp
 import com.focuslist.app.util.TravelFormat
 import com.focuslist.app.util.TravelMode
@@ -97,9 +98,7 @@ fun GlassCircleButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.82f))
-            .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape)
+            .glass(cornerRadius = size / 2, fillAlpha = 0.90f)
             .clickable(onClick = onClick)
     ) {
         Icon(

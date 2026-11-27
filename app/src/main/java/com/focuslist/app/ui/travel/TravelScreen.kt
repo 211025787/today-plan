@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.travel
+package com.focuslist.app.ui.travel
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
@@ -91,6 +91,8 @@ import com.focuslist.app.data.travel.TravelPoiClient
 import com.focuslist.app.data.travel.TravelRouteClient
 import com.focuslist.app.ui.common.BottomFadeEdge
 import com.focuslist.app.ui.common.GlassCard
+import com.focuslist.app.ui.common.frostedPanel
+import com.focuslist.app.ui.common.glass
 import com.focuslist.app.ui.common.WheelTimePickerDialog
 import com.focuslist.app.ui.common.TopFadeEdge
 import com.focuslist.app.ui.theme.parseThemeColor
@@ -372,8 +374,7 @@ fun TravelScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.78f))
+                        .glass(cornerRadius = 12.dp, fillAlpha = 0.88f)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
@@ -695,13 +696,7 @@ private fun TripHeaderCard(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .height(66.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
-            .border(
-                width = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
-                shape = RoundedCornerShape(22.dp)
-            )
+            .glass(cornerRadius = 22.dp, fillAlpha = 0.90f)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp)
     ) {
@@ -803,11 +798,10 @@ private fun SearchPill(
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .clip(RoundedCornerShape(23.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+            .glass(cornerRadius = 23.dp, fillAlpha = 0.90f)
             .border(
-                width = 0.5.dp,
-                color = if (picking) color.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+                width = if (picking) 1.dp else 0.dp,
+                color = color.copy(alpha = if (picking) 0.5f else 0f),
                 shape = RoundedCornerShape(23.dp)
             )
             .clickable(onClick = onClick)
@@ -904,7 +898,7 @@ private fun ItineraryStrip(
         }
         seenStopCount = count
     }
-    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp, fillAlpha = 0.93f) {
+    Box(modifier = Modifier.fillMaxWidth().glass(cornerRadius = 22.dp, fillAlpha = 0.90f)) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -1080,7 +1074,7 @@ private fun LegChip(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.surface)
+                .background(Color.White.copy(alpha = 0.90f))
                 .border(1.dp, color.copy(alpha = 0.28f), RoundedCornerShape(50))
                 .padding(horizontal = 7.dp, vertical = 4.dp)
         ) {
@@ -1126,10 +1120,10 @@ private fun EmptyOverlay(
     onUseTemplate: (com.focuslist.app.util.TripTemplate) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    GlassCard(
-        modifier = modifier.pointerInput(Unit) { detectTapGestures { } },
-        cornerRadius = 26.dp,
-        fillAlpha = 0.94f
+    Box(
+        modifier = modifier
+            .pointerInput(Unit) { detectTapGestures { } }
+            .glass(cornerRadius = 26.dp, fillAlpha = 0.90f)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

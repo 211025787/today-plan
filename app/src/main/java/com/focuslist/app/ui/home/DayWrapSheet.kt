@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.util.DayWrap
 
 /** 小结里最多列出几个计划，避免长计划列表把弹层撑爆 */
@@ -59,7 +61,7 @@ fun DayWrapSheet(
     onDismiss: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

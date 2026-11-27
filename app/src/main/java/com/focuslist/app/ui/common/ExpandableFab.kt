@@ -1,6 +1,7 @@
 package com.focuslist.app.ui.common
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material3.Icon
@@ -25,10 +27,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -73,35 +79,44 @@ private val BelowEndProvider = object : PopupPositionProvider {
  *
  * @param items 展开菜单项
  * @param modifier 布局修饰符
+ * @param prominent 是否使用渐变主色大按钮；false 时改为轻量玻璃按钮
  */
 @Composable
-fun ExpandableFab(items: List<FabMenuItem>, modifier: Modifier = Modifier) {
+fun ExpandableFab(items: List<FabMenuItem>, modifier: Modifier = Modifier, prominent: Boolean = true) {
     var expanded by remember { mutableStateOf(false) }
     // 主按钮渐变色：主题色到稍透亮，配阴影突出悬浮感
     val primary = MaterialTheme.colorScheme.primary
     Box(modifier = modifier) {
-        // 渐变圆形功能按钮：Apps 网格图标表示功能集合（非加号）
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(40.dp)
-                .shadow(6.dp, CircleShape)
-                .clip(CircleShape)
-                .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(primary, primary.copy(alpha = 0.72f)),
-                        start = Offset(0f, 0f),
-                        end = Offset.Infinite
+        // 默认保留渐变主按钮；日历页复用顶栏那套玻璃圆按钮，避免各写一份导致大小不一致。
+        if (prominent) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(
+                        brush = Brush.linearGradient(
+                            colors = listOf(primary, primary.copy(alpha = 0.72f)),
+                            start = Offset(0f, 0f),
+                            end = Offset.Infinite
+                        )
                     )
+                    .clickable { expanded = !expanded }
+                    .semantics { contentDescription = "功能菜单" }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Apps,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
                 )
-                .clickable { expanded = !expanded }
-                .semantics { contentDescription = "功能菜单" }
-        ) {
-            Icon(
-                imageVector = Icons.Default.Apps,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
+            }
+        } else {
+            GlassCircleIconButton(
+                icon = Icons.Default.Apps,
+                contentDescription = "功能菜单",
+                onClick = { expanded = !expanded }
             )
         }
         // 向下展开的玻璃胶囊菜单：Popup 浮层不受父容器裁剪
@@ -114,7 +129,8 @@ fun ExpandableFab(items: List<FabMenuItem>, modifier: Modifier = Modifier) {
                 Column(
                     modifier = Modifier
                         .width(IntrinsicSize.Max)
-                        .glass(cornerRadius = 20.dp, fillAlpha = 0.95f)
+                        // 磨砂玻璃片：16% 白 + 鲜艳光斑 + 1px 内高光 + 柔和投影（与全站弹层同一套）
+                        .frostedPanel(corner = 24.dp)
                         .padding(8.dp)
                 ) {
                     items.forEach { item ->
@@ -136,7 +152,7 @@ fun ExpandableFab(items: List<FabMenuItem>, modifier: Modifier = Modifier) {
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(primary.copy(alpha = 0.16f))
+                                    .background(primary.copy(alpha = 0.10f))
                             ) {
                                 Text(text = item.icon, style = MaterialTheme.typography.titleMedium)
                             }

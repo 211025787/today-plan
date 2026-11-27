@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.focuslist.app.data.local.entity.NoteAttachmentEntity
 import com.focuslist.app.data.local.entity.QuickNoteEntity
+import com.focuslist.app.ui.common.AppDialog
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.GlassCard
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -105,7 +107,7 @@ fun NoteDetailDialog(
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {

@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.home
+package com.focuslist.app.ui.home
 
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Luggage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +88,10 @@ import com.focuslist.app.data.local.entity.TripEntity
 import com.focuslist.app.data.local.entity.TripLegEntity
 import com.focuslist.app.data.local.entity.TripStopEntity
 import com.focuslist.app.ui.theme.parseThemeColor
+import com.focuslist.app.ui.plan.IconBadge
+import com.focuslist.app.ui.plan.PlanIconBadge
+import com.focuslist.app.ui.plan.PlanIconView
+import com.focuslist.app.ui.plan.planIconVector
 import com.focuslist.app.util.CardBoard
 import com.focuslist.app.util.CardBox
 import com.focuslist.app.util.CardShape
@@ -187,6 +193,8 @@ fun DayCardBoard(
     onTripClick: (TripEntity) -> Unit,
     onToggleTimer: (Long) -> Unit,
     onToggleSelect: (Long) -> Unit,
+    selectedTripIds: Set<Long> = emptySet(),
+    onToggleTripSelect: (Long) -> Unit = {},
     onPlanLayout: (Long, Int, Int, Int, Int, Long) -> Unit,
     onTripLayout: (Long, Int, Int, Int, Int, Long) -> Unit,
     modifier: Modifier = Modifier
@@ -843,9 +851,11 @@ fun DayCardBoard(
                         width = animW,
                         height = animH,
                         active = active,
+                        manageMode = manageMode,
+                        selected = data.trip.id in selectedTripIds,
                         onClick = {
                             foregroundKey = key
-                            onTripClick(data.trip)
+                            if (manageMode) onToggleTripSelect(data.trip.id) else onTripClick(data.trip)
                         },
                         onMoveStart = { startMove(shown) },
                         onMove = ::moveBy,
@@ -853,7 +863,7 @@ fun DayCardBoard(
                         onMoveCancel = ::cancelMove,
                         modifier = Modifier.size(animW, animH)
                     )
-                    ResizeGrip(
+                    if (!manageMode) ResizeGrip(
                         cornerRadius = corner,
                         onStart = { startResize(shown) },
                         onDrag = ::resizeBy,
@@ -1046,6 +1056,14 @@ private fun PlanBoardCard(
                 onMoveEnd = onMoveEnd,
                 onMoveCancel = onMoveCancel
             )
+            // 管理态选中：整卡描一圈计划色，比塞按钮更直接，也不影响内容排版
+            .then(
+                if (manageMode && selected) {
+                    Modifier.border(2.dp, base, shape)
+                } else {
+                    Modifier
+                }
+            )
     ) {
         // 玻璃拟态顶部高光
         Box(
@@ -1054,10 +1072,33 @@ private fun PlanBoardCard(
                 .height(44.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.15f * 0.55f), Color.Transparent)
+                        listOf(Color.White.copy(alpha = 0.20f), Color.Transparent)
                     )
                 )
         )
+
+        // 融合装饰：把计划图标放大成一块同色系的半透明图形，压在右下角并出血裁切，
+        // 让「图形—底色」是同一个色系里渐变过渡（参考稿那张卡的做法）。
+        planIconVector(plan.icon)?.let { decor ->
+            // 装饰尺寸按占几格走：1×1 要收着（不然整格都是图），宽扁卡横向有余地可以铺满右侧
+            val decorFraction = when {
+                cols == 1 && rows == 1 -> 0.82f
+                rows == 1 -> 0.92f
+                cols == 1 -> 0.66f
+                else -> 0.74f
+            }
+            val decorAlpha = if (cols == 1 && rows == 1) 0.16f else 0.18f
+            Icon(
+                imageVector = decor,
+                contentDescription = null,
+                tint = base.copy(alpha = decorAlpha),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .fillMaxHeight(decorFraction)
+                    .aspectRatio(1f)
+                    .offset(x = if (rows == 1) 18.dp else 28.dp, y = 16.dp)
+            )
+        }
 
         PlanFace(
             plan = plan,
@@ -1069,23 +1110,24 @@ private fun PlanBoardCard(
         )
 
         if (manageMode) {
-            // 管理态：左上角勾选圈
+            // 管理态不再往左上角塞按钮（会顶掉图标和标题的位置）：
+            // 整张卡点击即切换选中，右上角只浮一个小勾做状态提示，选中时整卡描边。
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.TopEnd)
                     .padding(8.dp)
-                    .size(24.dp)
+                    .size(20.dp)
                     .clip(CircleShape)
-                    .background(if (selected) Color.White else Color.White.copy(alpha = 0.24f))
-                    .clickable(onClick = onClick)
+                    .background(if (selected) base else Color.White.copy(alpha = 0.72f))
+                    .border(1.dp, if (selected) base else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f), CircleShape)
             ) {
                 if (selected) {
                     Icon(
                         Icons.Default.Check,
                         contentDescription = "已选择",
-                        tint = base,
-                        modifier = Modifier.size(15.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
@@ -1132,6 +1174,7 @@ private fun PlanFace(
         val remainText = if (remain >= 0) "剩 ${clock(remain)}" else "超 ${clock(-remain)}"
         val elapsedText = clock(todaySec)
         val goalText = clock(goalSec)
+        val accent = parseThemeColor(plan.colorHex)
 
         // 信息层级只看「占几格」，绝不用 dp 阈值：系统把「显示大小」调大后
         // density 变大、一格换算出的 dp 变小，那些 w >= 96.dp 之类的开关会
@@ -1191,7 +1234,8 @@ private fun PlanFace(
         // 内容离卡片边框的距离：全尺寸统一用 1×1 卡那一套（左 10dp / 右 12dp），
         // 板子上 1×1 和 2×2 / 4×1 的标题、数值左边缘才对得齐。
         // 宽卡右下角挂着缩放手柄，右边多留一截，免得「开始 / 暂停」压在它下面。
-        val startPad = if (manageMode) 32.dp else 10.dp
+        // 管理态不再往左上角塞按钮，左侧内边距和平时保持一致，内容不会横移
+        val startPad = 10.dp
         val endPad = when {
             manageMode -> 8.dp
             narrow -> 12.dp
@@ -1267,11 +1311,15 @@ private fun PlanFace(
                             modifier = Modifier.offset(y = if (cols == 2) -nudgeUpTwoByOne else -nudgeUp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = plan.icon, fontSize = headIconSize)
+                            PlanIconBadge(
+                                icon = plan.icon,
+                                side = headIconSize.value.dp * 1.25f,
+                                tint = accent
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = plan.title,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                                 fontSize = headTitleSize,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -1282,7 +1330,7 @@ private fun PlanFace(
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
                                 text = elapsedText,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                                 fontSize = valueSize,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
@@ -1290,19 +1338,19 @@ private fun PlanFace(
                             Spacer(modifier = Modifier.weight(1f))
                             Text(
                                 text = "$percent%",
-                                color = Color.White.copy(alpha = 0.86f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                                 fontSize = minorSize,
                                 maxLines = 1
                             )
                         }
                         Text(
                             text = "目标 $goalText · $remainText",
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
                             fontSize = minorSize,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        ProgressBar(percent = percent, color = Color.White)
+                        ProgressBar(percent = percent, color = accent)
                     }
                     if (!manageMode) {
                         Spacer(modifier = Modifier.width(10.dp))
@@ -1341,41 +1389,37 @@ private fun PlanFace(
                     modifier = Modifier.offset(y = if (dense) nudgeDownOneByOne else nudgeDown),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = plan.icon,
-                        fontSize = headIconSize
+                    PlanIconBadge(
+                        icon = plan.icon,
+                        side = headIconSize.value.dp * 1.25f,
+                        tint = accent
                     )
                     Spacer(modifier = Modifier.width(if (dense) 3.dp else 6.dp))
                     Text(
                         text = plan.title,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                         fontSize = headTitleSize,
                         fontWeight = FontWeight.Bold,
                         maxLines = if (h >= 170.dp) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    // 节奏胶囊挂在标题行右侧：和行程卡的右上角标签占同一条位置，两卡观感一致
+                    if (showChip) {
+                        Spacer(modifier = Modifier.width(if (dense) 3.dp else 6.dp))
+                        PaceChip(text = data.paceText!!, fontSize = minorSize)
+                    }
                 }
                 // 节奏标签和周期信息合并成一行，有「落后 N 天」时也不额外占行
-                if (showChip || showRange) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (showChip) {
-                            PaceChip(text = data.paceText!!, fontSize = minorSize)
-                        }
-                        if (showRange) {
-                            if (showChip) {
-                                Spacer(modifier = Modifier.width(5.dp))
-                            }
-                            Text(
-                                text = rangeText,
-                                color = Color.White.copy(alpha = 0.66f),
-                                fontSize = minorSize,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                    }
+                if (showRange) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = rangeText,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                        fontSize = minorSize,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 if (showExtra) {
                     Text(
@@ -1385,7 +1429,7 @@ private fun PlanFace(
                         } else {
                             "第 $dayIndex/$totalDays 天 · 每日目标 ${plan.dailyGoalMinutes} 分"
                         },
-                        color = Color.White.copy(alpha = 0.66f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                         fontSize = minorSize,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1394,7 +1438,7 @@ private fun PlanFace(
                 if (showNote) {
                     Text(
                         text = plan.note,
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
                         fontSize = minorSize,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -1407,7 +1451,7 @@ private fun PlanFace(
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = elapsedText,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                         fontSize = valueSize,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -1418,7 +1462,7 @@ private fun PlanFace(
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
                             text = "$percent%",
-                            color = Color.White.copy(alpha = 0.86f),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                             fontSize = minorSize,
                             maxLines = 1
                         )
@@ -1429,7 +1473,7 @@ private fun PlanFace(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "目标 $goalText · $remainText",
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
                             fontSize = minorSize,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1439,20 +1483,20 @@ private fun PlanFace(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "$percent%",
-                                color = Color.White.copy(alpha = 0.86f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                                 fontSize = minorSize,
                                 maxLines = 1
                             )
                         }
                     }
                 }
-                ProgressBar(percent = percent, color = Color.White)
+                ProgressBar(percent = percent, color = accent)
                 if (showExtra) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "计划周期",
-                                color = Color.White.copy(alpha = 0.66f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                                 fontSize = minorSize,
                                 maxLines = 1
                             )
@@ -1464,7 +1508,7 @@ private fun PlanFace(
                                 } else {
                                     "$cyclePercent% · 还剩 $daysLeft 天"
                                 },
-                                color = Color.White.copy(alpha = 0.66f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                                 fontSize = minorSize,
                                 maxLines = 1
                             )
@@ -1498,6 +1542,10 @@ private fun PlanFace(
                         },
                         onToggleTimer = onToggleTimer
                     )
+                } else {
+                    // 管理态隐藏了计时按钮，这里补上同样高度的占位，
+                    // 让标题/数值/进度条留在原位，不会因为底部少了一块而被「挤走」
+                    Spacer(modifier = Modifier.height(if (dense) 30.dp else 34.dp))
                 }
             }
         }
@@ -1555,7 +1603,7 @@ private fun TimerBar(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = pulse))
+                            .background(accent.copy(alpha = pulse))
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                 }
@@ -1565,7 +1613,7 @@ private fun TimerBar(
                         todaySec > 0 -> "已暂停"
                         else -> "未开始"
                     },
-                    color = Color.White.copy(alpha = 0.82f),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f),
                     fontSize = (9f * scale).sp,
                     maxLines = 1
                 )
@@ -1580,10 +1628,10 @@ private fun TimerBar(
             modifier = Modifier
                 .then(if (stretch) Modifier.fillMaxWidth() else Modifier)
                 .clip(RoundedCornerShape(50))
-                .background(if (running) Color.White else Color.White.copy(alpha = 0.16f))
+                .background(if (running) accent else Color.White.copy(alpha = 0.92f))
                 .border(
                     width = 1.dp,
-                    color = Color.White.copy(alpha = if (running) 0.9f else 0.5f),
+                    color = Color.White.copy(alpha = if (running) 0.6f else 0.45f),
                     shape = RoundedCornerShape(50)
                 )
                 .clickable(onClick = onToggleTimer)
@@ -1595,14 +1643,14 @@ private fun TimerBar(
             Icon(
                 imageVector = if (running) Icons.Default.Pause else Icons.Default.PlayArrow,
                 contentDescription = if (running) "暂停计时" else "开始计时",
-                tint = if (running) accent else Color.White,
+                tint = if (running) Color.White else accent,
                 modifier = Modifier.size(((if (compact) 13f else 15f) * scale).dp)
             )
             // 文字始终保留：只有图标的胶囊既看不出做什么，也不好点
             Spacer(modifier = Modifier.width((4f * scale).dp))
             Text(
                 text = if (running) "暂停" else "开始",
-                color = if (running) accent else Color.White,
+                color = if (running) Color.White else accent,
                 fontSize = ((if (compact) 9.5f else 10.5f) * scale).sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1
@@ -1627,6 +1675,8 @@ private fun TripBoardCard(
     width: Dp,
     height: Dp,
     active: Boolean,
+    manageMode: Boolean = false,
+    selected: Boolean = false,
     onClick: () -> Unit,
     onMoveStart: () -> Unit,
     onMove: (Float, Float) -> Unit,
@@ -1709,12 +1759,16 @@ private fun TripBoardCard(
             )
             .cardBodyGestures(
                 key = -trip.id,
-                enabled = true,
+                enabled = !manageMode,
                 onClick = onClick,
                 onMoveStart = onMoveStart,
                 onMove = onMove,
                 onMoveEnd = onMoveEnd,
                 onMoveCancel = onMoveCancel
+            )
+            // 管理态选中：整卡描一圈行程色
+            .then(
+                if (manageMode && selected) Modifier.border(2.dp, base, shape) else Modifier
             )
     ) {
         Box(
@@ -1722,9 +1776,50 @@ private fun TripBoardCard(
                 .fillMaxWidth()
                 .height(44.dp)
                 .background(
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.15f), Color.Transparent))
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent))
                 )
         )
+
+        // 融合装饰：把行程用的大图标压成同色半透明图形，贴在右下角并出血裁切，
+        // 让卡片不只是一块平整的渐变（和计划卡同一套做法）。
+        Icon(
+            imageVector = Icons.Outlined.Luggage,
+            contentDescription = null,
+            tint = base.copy(alpha = 0.16f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .fillMaxHeight(0.74f)
+                .aspectRatio(1f)
+                .offset(x = 28.dp, y = 18.dp)
+        )
+
+        if (manageMode) {
+            // 和计划卡一致：右上角浮一个小勾，不参与布局
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) base else Color.White.copy(alpha = 0.72f))
+                    .border(
+                        1.dp,
+                        if (selected) base else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                        CircleShape
+                    )
+            ) {
+                if (selected) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "已选择",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val w = maxWidth
             val h = maxHeight
@@ -1739,17 +1834,17 @@ private fun TripBoardCard(
                             .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         horizontalAlignment = Alignment.Start
                     ) {
-                        Text(text = trip.emoji, fontSize = 21.sp)
+                        IconBadge(vector = Icons.Outlined.Luggage, side = 24.dp, tint = base)
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
                             text = trip.title.take(4),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                         Spacer(modifier = Modifier.height(3.dp))
-                        TripBadge(width = w)
+                        if (!manageMode) TripBadge(width = w)
                     }
                 }
 
@@ -1773,11 +1868,11 @@ private fun TripBoardCard(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             // 高度只有 1 格的宽扁卡：图标和标题再大一号，整体往上靠；
                             // 1×1 也提一档（20 / 12.5），和计划卡 1×1 的 18 / 13 是同一眼的量级
-                            Text(text = trip.emoji, fontSize = 20.sp)
+                            IconBadge(vector = Icons.Outlined.Luggage, side = 26.dp, tint = base)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = trip.title,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                                 fontSize = if (wideShortCard) 15.sp else 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -1793,7 +1888,7 @@ private fun TripBoardCard(
                         if (shortDateText.isNotEmpty() && w >= 96.dp && !wideShortCard) {
                             Text(
                                 text = shortDateText,
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                                 fontSize = 8.5.sp,
                                 maxLines = 1
                             )
@@ -1808,7 +1903,7 @@ private fun TripBoardCard(
                             )
                         }
                         // 1 列小卡：标签放在标题 / 日期下面，不跟正文抢上面那一条
-                        if (!wideShortCard) TripBadge(width = w, minSp = 8.5f)
+                        if (!wideShortCard) if (!manageMode) TripBadge(width = w, minSp = 8.5f)
                     }
                 }
 
@@ -1827,11 +1922,11 @@ private fun TripBoardCard(
                     ) {
                         if (wideCard) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(text = trip.emoji, fontSize = 24.sp)
+                                IconBadge(vector = Icons.Outlined.Luggage, side = 28.dp, tint = base)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = trip.title,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 2,
@@ -1843,10 +1938,14 @@ private fun TripBoardCard(
                                 )
                             }
                         } else {
-                            Text(text = trip.emoji, fontSize = if (narrowColumn) 22.sp else 25.sp)
+                            IconBadge(
+                                vector = Icons.Outlined.Luggage,
+                                side = if (narrowColumn) 26.dp else 30.dp,
+                                tint = base
+                            )
                             Text(
                                 text = trip.title,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = if (h >= 160.dp) 3 else 2,
@@ -1854,11 +1953,12 @@ private fun TripBoardCard(
                             )
                         }
                         if (shortDateText.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(2.dp))
                             // 1 列窄卡放不下「11/21 08:00–11/22」，只留日期范围；宽卡才把出发时刻带上
                             Text(
                                 text = if (w >= 150.dp) dateText else shortDateText,
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                fontSize = 9.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1907,7 +2007,7 @@ private fun TripBoardCard(
                                                         }
                                                     }
                                                     drawLine(
-                                                        color = Color.White.copy(alpha = 0.22f),
+                                                        color = Color(0xFF1C1C1E).copy(alpha = 0.16f),
                                                         start = Offset(x, firstY),
                                                         end = Offset(x, lastY),
                                                         strokeWidth = stroke,
@@ -1915,7 +2015,7 @@ private fun TripBoardCard(
                                                     )
                                                     if (frac != null && shown > 1) {
                                                         drawLine(
-                                                            color = Color.White.copy(alpha = 0.9f),
+                                                            color = base.copy(alpha = 0.85f),
                                                             start = Offset(x, firstY),
                                                             end = Offset(x, firstY + (lastY - firstY) * frac),
                                                             strokeWidth = stroke,
@@ -1929,8 +2029,8 @@ private fun TripBoardCard(
                                                         val reached = progress != null &&
                                                             i.toFloat() / (stops.size - 1).coerceAtLeast(1) <= progress
                                                         drawCircle(
-                                                            color = if (reached) Color.White
-                                                            else Color.White.copy(alpha = 0.42f),
+                                                            color = if (reached) base
+                                                            else Color(0xFF1C1C1E).copy(alpha = 0.28f),
                                                             radius = 2.5.dp.toPx(),
                                                             center = Offset(x, cy)
                                                         )
@@ -1940,13 +2040,13 @@ private fun TripBoardCard(
                                                         val cy = firstY + (lastY - firstY) * frac
                                                         when (cursor.phase) {
                                                             TripPhase.STAYING, TripPhase.FINISHED -> drawCircle(
-                                                                color = Color.White.copy(alpha = 0.26f),
+                                                                color = base.copy(alpha = 0.24f),
                                                                 radius = 5.5.dp.toPx(),
                                                                 center = Offset(x, cy)
                                                             )
 
                                                             TripPhase.MOVING -> drawCircle(
-                                                                color = Color.White,
+                                                                color = Color(0xFF1C1C1E),
                                                                 radius = 3.dp.toPx(),
                                                                 center = Offset(x, cy)
                                                             )
@@ -1967,7 +2067,7 @@ private fun TripBoardCard(
                                                 ) {
                                                     Text(
                                                         text = stop.name,
-                                                        color = Color.White.copy(alpha = 0.92f),
+                                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                                                         fontSize = 9.5.sp,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
@@ -1977,7 +2077,7 @@ private fun TripBoardCard(
                                                     if (stop.stayMinutes > 0 && w >= 118.dp) {
                                                         Text(
                                                             text = "${stop.stayMinutes}分",
-                                                            color = Color.White.copy(alpha = 0.6f),
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                                                             fontSize = 8.sp
                                                         )
                                                     }
@@ -1988,7 +2088,7 @@ private fun TripBoardCard(
                                                     text = "还有 ${stops.size - shown} 站…",
                                                     modifier = Modifier.height(17.dp)
                                                         .padding(start = 14.dp),
-                                                    color = Color.White.copy(alpha = 0.6f),
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                                                     fontSize = 8.sp,
                                                     maxLines = 1
                                                 )
@@ -2003,7 +2103,8 @@ private fun TripBoardCard(
             }
 
             // 大卡、宽扁卡（≥200dp）的标签浮在右上角；1 列小卡的标签已经排进正文里了
-            if (!tiny && (!short || w >= 200.dp)) {
+            // 管理态右上角留给勾选标记，标签先收起来
+            if (!manageMode && !tiny && (!short || w >= 200.dp)) {
                 TripBadge(
                     width = w,
                     // 宽 2 格以上的卡和 1 列竖卡都提一档，别显得太小
@@ -2164,12 +2265,13 @@ private fun TripBadge(width: Dp, modifier: Modifier = Modifier, minSp: Float = 0
         contentAlignment = Alignment.Center,
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(Color.White.copy(alpha = 0.2f))
+            // 浅色卡上白底白字会彻底看不见，改成淡墨底 + 深墨字
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
             .padding(horizontal = padH, vertical = 2.dp)
     ) {
         Text(
             text = "旅行规划",
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
             fontSize = sp.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1
@@ -2192,8 +2294,8 @@ private fun Modifier.edgeGlow(): Modifier = drawBehind {
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.40f),
-                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.22f),
+                Color.White.copy(alpha = 0.08f),
                 Color.Transparent
             ),
             center = center,
@@ -2227,39 +2329,26 @@ private fun Modifier.glassCard(
     lumaCap: Float = 1f
 ): Modifier = drawBehind {
     val corner = CornerRadius(cornerDp.toPx(), cornerDp.toPx())
-    // 底色提鲜艳：提高饱和度与亮度，白字仍然压得住
-    // 鲜艳但不发白：底色略压、白雾与高光都收着用，保证白字对比
-    // lumaCap < 1 时再把渐变两端压到同一亮度上限（计划卡用，见 [lumaCapColor]）
-    val vivid = vibrantColor(base)
-    fun shade(k: Float): Color = lumaCapColor(
-        color = Color(vivid.red * k, vivid.green * k, vivid.blue * k),
-        cap = lumaCap
+    // 和全站其它玻璃卡同一套语言：计划色往白里提成粉彩，深墨色文字压在上面。
+    // 1px 内高光 + 顶部白雾负责通透感，不再用深色实底 + 白字那套「彩色卡片」。
+    val top = androidx.compose.ui.graphics.lerp(base, Color.White, 0.93f)
+    val bottom = androidx.compose.ui.graphics.lerp(base, Color.White, 0.60f)
+    drawRoundRect(
+        brush = Brush.verticalGradient(listOf(top, bottom)),
+        cornerRadius = corner
     )
-    val top = shade(0.92f)
-    val bottom = shade(0.74f)
     drawRoundRect(
         brush = Brush.verticalGradient(
-            listOf(top.copy(alpha = 0.95f), bottom.copy(alpha = 0.90f))
+            listOf(Color.White.copy(alpha = 0.34f), Color.Transparent)
         ),
         cornerRadius = corner
     )
     drawRoundRect(
         brush = Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.07f * haze),
-                Color.White.copy(alpha = 0.0f),
-                Color.Black.copy(alpha = 0.20f)
-            )
+            listOf(Color.White.copy(alpha = 0.88f), Color.White.copy(alpha = 0.26f))
         ),
-        cornerRadius = corner
-    )
-    drawRoundRect(
-        brush = Brush.radialGradient(
-            colors = listOf(Color.White.copy(alpha = 0.10f * haze), Color.Transparent),
-            center = Offset(size.width * 0.12f, -size.height * 0.08f),
-            radius = size.maxDimension * 0.72f
-        ),
-        cornerRadius = corner
+        cornerRadius = corner,
+        style = Stroke(width = 1.dp.toPx())
     )
 }
 
@@ -2428,7 +2517,7 @@ private fun ProgressBar(percent: Int, color: Color, modifier: Modifier = Modifie
             .fillMaxWidth()
             .height(4.dp)
             .clip(RoundedCornerShape(50))
-            .background(Color.White.copy(alpha = 0.24f))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
     ) {
         Box(
             modifier = Modifier
@@ -2448,7 +2537,7 @@ private fun PaceChip(text: String, fontSize: TextUnit = 8.5.sp) {
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(Color.White.copy(alpha = 0.2f))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
             .padding(horizontal = 6.dp, vertical = 1.dp)
     ) {
         Text(

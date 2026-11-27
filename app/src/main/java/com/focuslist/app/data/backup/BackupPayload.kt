@@ -67,6 +67,8 @@ data class BackupPlan(
     val id: Long = 0,
     val title: String = "",
     val icon: String = "🎯",
+    /** 计划分类键，对应 PlanCategory.storageKey */
+    val category: String = "other",
     val colorHex: String = "#4772FA",
     val dailyGoalMinutes: Int = 30,
     val startDate: Long = 0,

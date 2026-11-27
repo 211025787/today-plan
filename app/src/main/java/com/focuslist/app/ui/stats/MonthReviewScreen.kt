@@ -91,8 +91,8 @@ fun MonthReviewScreen(
     ) { padding ->
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
+                .fillMaxSize().padding(padding)
+                
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp)
                 .padding(bottom = 32.dp),
@@ -112,7 +112,7 @@ fun MonthReviewScreen(
                 MonthCalendarCard(report = report)
             }
         }
-    }
+}
 }
 
 /**

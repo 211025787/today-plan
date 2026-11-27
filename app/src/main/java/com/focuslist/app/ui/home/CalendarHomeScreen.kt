@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.home
+package com.focuslist.app.ui.home
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,15 +97,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
+
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -123,10 +124,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.focuslist.app.AppContainer
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.TripEntity
+import com.focuslist.app.ui.common.AppDialog
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.AntiBurnInGlow
 import com.focuslist.app.ui.common.DayDetailState
 import com.focuslist.app.ui.common.ExpandableFab
 import com.focuslist.app.ui.common.FabMenuItem
+import com.focuslist.app.ui.common.GlassCircleIconButton
 import com.focuslist.app.ui.common.antiBurnInDrift
 import com.focuslist.app.ui.note.DayNotePreviewCard
 import com.focuslist.app.ui.plan.AddPlanSheet
@@ -137,6 +141,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.focuslist.app.ui.theme.parseThemeColor
+import com.focuslist.app.ui.plan.planIconEmoji
+import com.focuslist.app.util.CalendarLunarText
+import com.focuslist.app.util.CalendarSummary
 import com.focuslist.app.util.DateUtils
 import com.focuslist.app.util.DayRule
 import com.focuslist.app.util.DayWrapScript
@@ -144,9 +151,7 @@ import com.focuslist.app.util.DayWraps
 import com.focuslist.app.util.Ics
 import com.focuslist.app.util.IcsPlan
 import com.focuslist.app.ui.plan.PlanColorPool
-import com.focuslist.app.util.NowAdvice
-import com.focuslist.app.util.NowKind
-import com.focuslist.app.util.NowPlan
+
 import com.focuslist.app.util.PlanTemplate
 import com.focuslist.app.util.PlanPaces
 import com.focuslist.app.util.PlanSchedule
@@ -158,6 +163,9 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import com.focuslist.app.ui.common.DateRangePickerDialogWrapper
 
 /** 月份标题格式 */
 private val monthTitleFormat = SimpleDateFormat("yyyy 年 M 月", Locale.CHINA)
@@ -169,12 +177,7 @@ private val dayTitleFormat = SimpleDateFormat("M 月 d 日", Locale.CHINA)
 private val weekHeaders = listOf("一", "二", "三", "四", "五", "六", "日")
 
 /**
- * 日历格子的圆角。今天的整格底色、描边、点击波纹必须共用同一个形状，
- * 否则描边会从底色边缘露出 1px 的缝。
- */
-private val DayCellShape = RoundedCornerShape(10.dp)
 
-/**
  * 翻页器可翻范围：前后各 1200 个月（100 年）。
  * 不能用 Int.MAX_VALUE 充当无限页数——惯性滑动的目标页计算会溢出，轻轻一划就飞出几十万页。
  */
@@ -251,6 +254,7 @@ fun CalendarHomeScreen(
         HomeViewModel(container.planRepository, container.noteRepository, container.tripRepository, appContext)
     }
     val state by viewModel.uiState.collectAsState()
+    var highlightedDay by remember { mutableStateOf<Long?>(DateUtils.startOfDay(System.currentTimeMillis())) }
     val weekLogs by viewModel.weekLogs.collectAsState()
     val planTotals by viewModel.planTotals.collectAsState()
     // 搜索态：顶栏变搜索框，内容区换成结果列表
@@ -277,6 +281,7 @@ fun CalendarHomeScreen(
     LaunchedEffect(state.selectedDay) {
         val day = state.selectedDay
         if (day != null) {
+            highlightedDay = day
             lastSelectedDay = day
             cardMounted = true
             cardFraction.animateTo(1f, cardSpring)
@@ -291,30 +296,18 @@ fun CalendarHomeScreen(
     // 是否有计划正在计时：用于防烧屏（页面持续微动 + 隐藏 Dock）
     val anyPlanRunning = state.timers.values.any { it.running }
 
-    // 「现在」建议：每分钟刷新一次时钟，让「夜深了」这类建议能自然切换
+    // 每分钟刷新时钟，并同步跨午夜后的“今天”，保证副标题和计时统计使用新日期。
     var nowMinute by remember { mutableStateOf(DateUtils.minuteOfDay(System.currentTimeMillis())) }
+    var todayStart by remember { mutableStateOf(DateUtils.startOfDay(System.currentTimeMillis())) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000)
-            nowMinute = DateUtils.minuteOfDay(System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            nowMinute = DateUtils.minuteOfDay(now)
+            todayStart = DateUtils.startOfDay(now)
         }
     }
-    val todayStart = remember { DateUtils.startOfDay(System.currentTimeMillis()) }
-    val nowTip = remember(state.plans, state.monthLogs, state.timers, nowMinute) {
-        NowAdvice.of(
-            plans = viewModel.plansOfDay(state, todayStart).map { plan ->
-                NowPlan(
-                    id = plan.id,
-                    title = plan.title,
-                    icon = plan.icon,
-                    todayMinutes = (viewModel.daySecondsOf(state, plan.id, todayStart) / 60L).toInt(),
-                    goalMinutes = plan.dailyGoalMinutes,
-                    running = state.timers[plan.id]?.running == true
-                )
-            },
-            nowMinutes = nowMinute
-        )
-    }
+
 
     // 同步「当日卡片页」展开状态：主界面据此判断是否隐藏 Dock（月视图不隐藏）
     LaunchedEffect(state.selectedDay) {
@@ -442,6 +435,7 @@ fun CalendarHomeScreen(
     // 多选管理模式（纯 UI 状态）：选中日卡片页点击"管理"进入
     var manageMode by remember { mutableStateOf(false) }
     val selectedIds by viewModel.selectMode.collectAsState()
+    val selectedTripIds by viewModel.selectTripMode.collectAsState()
     // 计划投入统计弹层：点卡片打开（原长按菜单的功能都并到这里）
     var insightPlan by remember { mutableStateOf<PlanEntity?>(null) }
     // 删除确认对话框：单删时为该计划，批量删时为 null（用 selectedIds 判断）
@@ -477,7 +471,24 @@ fun CalendarHomeScreen(
         }
     }
 
+    val displayMonthOffset = pagerState.targetPage - PAGER_INITIAL_PAGE
+    val displayMonthStart = monthStartForOffset(displayMonthOffset)
+    val nextDisplayMonthStart = monthStartForOffset(displayMonthOffset + 1)
+    val monthSummary = remember(displayMonthStart, state.plans, state.monthLogs, state.timers, todayStart) {
+        CalendarSummary.month(
+            monthStart = displayMonthStart,
+            plans = state.plans,
+            logs = state.monthLogs,
+            todayStart = todayStart,
+            runningSecondsByPlan = state.timers.mapValues { it.value.sessionSec }
+        )
+    }
+    val subtitleDay = state.selectedDay
+        ?: highlightedDay?.takeIf { it >= displayMonthStart && it < nextDisplayMonthStart }
+        ?: todayStart
+
     Scaffold(
+        modifier = Modifier,
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
@@ -489,12 +500,20 @@ fun CalendarHomeScreen(
                             onClose = { viewModel.clearQuery() }
                         )
                     } else {
-                        Text(
-                            // 日历展开时标题跟随翻页器目标页，拖动过半即预告新月
-                            text = state.selectedDay?.let { dayTitleFormat.format(Date(it)) }
-                                ?: monthTitleFormat.format(Date(monthStartForOffset(pagerState.targetPage - PAGER_INITIAL_PAGE))),
-                            style = MaterialTheme.typography.headlineMedium
-                        )
+                        Column {
+                            Text(
+                                // 日历展开时标题跟随翻页器目标页，拖动过半即预告新月
+                                text = state.selectedDay?.let { dayTitleFormat.format(Date(it)) }
+                                    ?: monthTitleFormat.format(Date(displayMonthStart)),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = CalendarLunarText.subtitle(subtitleDay),
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -522,51 +541,63 @@ fun CalendarHomeScreen(
                             )
                         }
 
-                        // 计划统计入口：日历里的计划投入总览（数据源是 plan_logs，不是番茄记录）
-                        IconButton(onClick = onOpenPlanStats) {
-                            Icon(Icons.Default.Insights, contentDescription = "计划统计")
-                        }
+                        // 顶栏右侧三个入口：统计 / 搜索 / 功能菜单，统一走 GlassCircleIconButton，
+                        // 保证圆的直径、图标大小、底色与互相间距完全一致。
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
+                        ) {
+                            // 计划统计入口：日历里的计划投入总览（数据源是 plan_logs，不是番茄记录）
+                            GlassCircleIconButton(
+                                icon = Icons.Default.Insights,
+                                contentDescription = "计划统计",
+                                onClick = onOpenPlanStats
+                            )
 
-                        // 搜索入口（仅日历展开时提供）
-                        IconButton(onClick = {
-                            manageMode = false
-                            viewModel.exitSelectMode()
-                            searchActive = true
-                        }) {
-                            Icon(Icons.Default.Search, contentDescription = "搜索")
-                        }
+                            // 搜索入口（仅日历展开时提供）
+                            GlassCircleIconButton(
+                                icon = Icons.Default.Search,
+                                contentDescription = "搜索",
+                                onClick = {
+                                    manageMode = false
+                                    viewModel.exitSelectMode()
+                                    searchActive = true
+                                }
+                            )
 
-                        // 功能菜单：添加计划 / 备注 / 旅游规划 / 删除计划，点击向下展开
-                        ExpandableFab(
-                            items = listOf(
-                                FabMenuItem(icon = "⚡", label = "一句话建计划", onClick = { showQuickPlan = true }),
-                                FabMenuItem(icon = "📋", label = "添加计划", onClick = { showAddPlan = true }),
-                                FabMenuItem(
-                                    icon = "📝",
-                                    label = "备注",
-                                    onClick = {
-                                        // 新备注默认关联当前查看的日期（未选中日则为今天）
-                                        onOpenNote(
-                                            -1L,
-                                            state.selectedDay ?: DateUtils.startOfDay(System.currentTimeMillis())
-                                        )
-                                    }
-                                ),
-                                FabMenuItem(icon = "🧳", label = "添加旅游规划", onClick = { showNewTrip = true }),
-                                FabMenuItem(
-                                    icon = "📥",
-                                    label = "导入日历",
-                                    onClick = {
-                                        runCatching {
-                                            icsImportLauncher.launch(
-                                                arrayOf("text/calendar", "text/*", "application/octet-stream")
+                            // 功能菜单：添加计划 / 备注 / 旅游规划 / 删除计划，点击向下展开
+                            ExpandableFab(
+                                prominent = false,
+                                items = listOf(
+                                    FabMenuItem(icon = "⚡", label = "一句话建计划", onClick = { showQuickPlan = true }),
+                                    FabMenuItem(icon = "📋", label = "添加计划", onClick = { showAddPlan = true }),
+                                    FabMenuItem(
+                                        icon = "📝",
+                                        label = "备注",
+                                        onClick = {
+                                            // 新备注默认关联当前查看的日期（未选中日则为今天）
+                                            onOpenNote(
+                                                -1L,
+                                                state.selectedDay ?: DateUtils.startOfDay(System.currentTimeMillis())
                                             )
                                         }
-                                    }
-                                ),
-                                FabMenuItem(icon = "🗑️", label = "删除计划", onClick = { showRangeDelete = true })
+                                    ),
+                                    FabMenuItem(icon = "🧳", label = "添加旅游规划", onClick = { showNewTrip = true }),
+                                    FabMenuItem(
+                                        icon = "📥",
+                                        label = "导入日历",
+                                        onClick = {
+                                            runCatching {
+                                                icsImportLauncher.launch(
+                                                    arrayOf("text/calendar", "text/*", "application/octet-stream")
+                                                )
+                                            }
+                                        }
+                                    ),
+                                    FabMenuItem(icon = "🗑️", label = "删除计划", onClick = { showRangeDelete = true })
+                                )
                             )
-                        )
+                        }
                     } else {
                         // 选中日卡片页：管理 / 取消多选
                         TextButton(onClick = {
@@ -628,56 +659,77 @@ fun CalendarHomeScreen(
                             // 计划计时中缓慢漂移，防止长期停留烧屏
                             .antiBurnInDrift(anyPlanRunning)
                     ) {
-                        // 「现在」建议条：一句话提示此刻最值得做的事，点一下就能开始。
-                        // shownMonth 为 0 表示首帧还没取到数据，此时先不渲染，避免闪一下「今天还没有计划」
-                        if (state.shownMonth > 0L) {
-                            NowStrip(
-                                tip = nowTip,
-                                onClick = {
-                                    when {
-                                        nowTip.kind == NowKind.NO_PLAN -> showQuickPlan = true
-                                        nowTip.planId != null && nowTip.actionText.isNotEmpty() ->
-                                            nowTip.planId?.let { viewModel.toggleTimer(it) }
-                                        else -> viewModel.selectDay(todayStart)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .padding(horizontal = 12.dp)
-                                    .padding(bottom = 8.dp)
-                            )
-                        }
+                        CalendarMonthGlassCard(
+                            summary = monthSummary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = 6.dp)
+                        )
 
-                        // 星期表头（固定不动，月份网格在其下方滑动）
-                        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                            weekHeaders.forEach { label ->
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                        // 月份网格翻页器：左右滑动跟手移动，松手后惯性吸附到相邻月（一次至多翻一页）
-                        HorizontalPager(
-                            state = pagerState,
-                            flingBehavior = PagerDefaults.flingBehavior(
-                                state = pagerState,
-                                pagerSnapDistance = PagerSnapDistance.atMost(1)
-                            ),
-                            beyondBoundsPageCount = 1,
-                            modifier = Modifier.fillMaxWidth().weight(1f)
-                        ) { page ->
-                            HomeMonthGrid(
-                                state = state,
-                                viewModel = viewModel,
-                                monthStart = monthStartForOffset(page - PAGER_INITIAL_PAGE),
-                                onSelectDay = { day ->
-                                    if (!pagerState.isScrollInProgress) viewModel.selectDay(day)
+                                // 一整条玻璃胶囊：左边翻月、中间 7 个星期、右边翻月都在同一个胶囊里
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color.White.copy(alpha = 0.44f))
+                                        .padding(horizontal = 4.dp)
+                                ) {
+                                    MonthArrow(
+                                        left = true,
+                                        enabled = pagerState.settledPage > 0,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        scope.launch {
+                                            pagerState.animateScrollToPage((pagerState.settledPage - 1).coerceAtLeast(0))
+                                        }
+                                    }
+                                    weekHeaders.forEach { label ->
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    MonthArrow(
+                                        left = false,
+                                        enabled = pagerState.settledPage < PAGER_PAGE_COUNT - 1,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        scope.launch {
+                                            pagerState.animateScrollToPage((pagerState.settledPage + 1).coerceAtMost(PAGER_PAGE_COUNT - 1))
+                                        }
+                                    }
                                 }
-                            )
-                        }
+                                // 月份网格翻页器：左右滑动跟手移动，松手后惯性吸附到相邻月（一次至多翻一页）
+                                HorizontalPager(
+                                    state = pagerState,
+                                    flingBehavior = PagerDefaults.flingBehavior(
+                                        state = pagerState,
+                                        pagerSnapDistance = PagerSnapDistance.atMost(1)
+                                    ),
+                                    beyondBoundsPageCount = 1,
+                                    modifier = Modifier.fillMaxWidth().weight(1f)
+                                ) { page ->
+                                    HomeMonthGrid(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        monthStart = monthStartForOffset(page - PAGER_INITIAL_PAGE),
+                                        selectedDay = highlightedDay,
+                                        onSelectDay = { day ->
+                                            if (!pagerState.isScrollInProgress) viewModel.selectDay(day)
+                                        }
+                                    )
+                                }
                     }
                 }
 
@@ -892,6 +944,8 @@ fun CalendarHomeScreen(
                                 spacing = gridSpacing,
                                 manageMode = manageMode,
                                 selectedPlanIds = selectedIds,
+                                selectedTripIds = selectedTripIds,
+                                onToggleTripSelect = { tripId -> viewModel.toggleSelectTrip(tripId) },
                                 onPlanClick = { plan ->
                                     if (manageMode) {
                                         viewModel.toggleSelectPlan(plan.id)
@@ -944,7 +998,8 @@ fun CalendarHomeScreen(
                             }
                         }
                             // 多选模式底部：删除所选按钮
-                            if (manageMode && selectedIds.isNotEmpty()) {
+                            val selectedTotal = selectedIds.size + selectedTripIds.size
+                            if (manageMode && selectedTotal > 0) {
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -958,7 +1013,7 @@ fun CalendarHomeScreen(
                                 ) {
                                     Icon(Icons.Default.Delete, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                     Text(
-                                        text = "删除所选 (${selectedIds.size})",
+                                        text = "删除所选 ($selectedTotal)",
                                         color = Color.White,
                                         style = MaterialTheme.typography.titleSmall
                                     )
@@ -1089,7 +1144,7 @@ fun CalendarHomeScreen(
 
     // 单个计划删除确认
     deleteConfirmPlan?.let { plan ->
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { deleteConfirmPlan = null },
             title = { Text("删除计划") },
             text = { Text("确定删除「${plan.title}」？该计划的所有计时记录将被清除，且不可恢复。") },
@@ -1105,10 +1160,18 @@ fun CalendarHomeScreen(
 
     // 批量删除确认
     if (deleteConfirmBatch) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { deleteConfirmBatch = false },
             title = { Text("批量删除") },
-            text = { Text("确定删除选中的 ${selectedIds.size} 个计划？所有计时记录将被清除，且不可恢复。") },
+            text = {
+                val planCount = selectedIds.size
+                val tripCount = selectedTripIds.size
+                val parts = buildList {
+                    if (planCount > 0) add("$planCount 个计划")
+                    if (tripCount > 0) add("$tripCount 条旅行规划")
+                }
+                Text("确定删除选中的${parts.joinToString("、")}？计划的所有计时记录会被清除，旅行规划在全部日期上的卡片也会一起消失，且不可恢复。")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteSelected()
@@ -1122,7 +1185,7 @@ fun CalendarHomeScreen(
 
     // 通用提示弹窗
     hintDialog?.let { (title, message) ->
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { hintDialog = null },
             title = { Text(title) },
             text = { Text(message, style = MaterialTheme.typography.bodySmall) },
@@ -1146,15 +1209,22 @@ fun CalendarHomeScreen(
 }
 
 /**
- * 首页月历网格：单元格内展示日期、至多 2 个事项标签、当日完成度百分比。
+ * 首页月历网格：玻璃单元格内展示日期、至多 3 个事项和当日完成度百分比。
  *
  * @param state 首页 UI 状态
  * @param viewModel 首页 ViewModel（取按天数据）
  * @param monthStart 本页展示月份的 1 号 0 点时间戳（翻页器各页面不同）
+ * @param selectedDay 最后选中的日期；null 表示没有选中日期
  * @param onSelectDay 选中日期回调
  */
 @Composable
-private fun HomeMonthGrid(state: HomeUiState, viewModel: HomeViewModel, monthStart: Long, onSelectDay: (Long) -> Unit) {
+private fun HomeMonthGrid(
+    state: HomeUiState,
+    viewModel: HomeViewModel,
+    monthStart: Long,
+    selectedDay: Long?,
+    onSelectDay: (Long) -> Unit
+) {
     // 网格起点：当月 1 号所在周的周一
     val cal = Calendar.getInstance().apply { timeInMillis = monthStart }
     val firstDow = cal.get(Calendar.DAY_OF_WEEK)
@@ -1174,6 +1244,7 @@ private fun HomeMonthGrid(state: HomeUiState, viewModel: HomeViewModel, monthSta
                         dayStart = dayStart,
                         inMonth = inMonth,
                         isToday = dayStart == today,
+                        isSelected = dayStart == selectedDay,
                         plans = if (inMonth) viewModel.plansOfDay(state, dayStart) else emptyList(),
                         trips = if (inMonth) viewModel.tripsOfDay(state, dayStart) else emptyList(),
                         state = state,
@@ -1193,6 +1264,7 @@ private fun HomeMonthGrid(state: HomeUiState, viewModel: HomeViewModel, monthSta
  * @param dayStart 当天 0 点时间戳
  * @param inMonth 是否属于当前展示月
  * @param isToday 是否今天
+ * @param isSelected 是否为最后选中的日期
  * @param plans 当天生效计划（标签来源）
  * @param trips 当天生效旅游行程（标签来源，与计划并列）
  * @param state 首页 UI 状态（算当日完成度）
@@ -1205,6 +1277,7 @@ private fun DayCellHome(
     dayStart: Long,
     inMonth: Boolean,
     isToday: Boolean,
+    isSelected: Boolean,
     plans: List<PlanEntity>,
     trips: List<TripEntity>,
     state: HomeUiState,
@@ -1212,130 +1285,20 @@ private fun DayCellHome(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val dayNum = Calendar.getInstance().apply { timeInMillis = dayStart }.get(Calendar.DAY_OF_MONTH)
-    val scheme = MaterialTheme.colorScheme
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .clip(DayCellShape)
-            // 今天整格铺一层淡主色 + 一圈描边：42 个格子里只靠 20dp 的小圆点太容易漏看，
-            // 整格发亮才能一眼扫到今天（深色主题下这层淡色也不会糊成一块）。
-            .background(if (isToday) scheme.primary.copy(alpha = 0.10f) else Color.Transparent)
-            .then(
-                if (isToday) {
-                    Modifier.border(1.2.dp, scheme.primary.copy(alpha = 0.55f), DayCellShape)
-                } else {
-                    Modifier
-                }
-            )
-            .clickable(onClick = onClick)
-            .padding(3.dp)
-    ) {
-        Column {
-            // 日期数字：今天用主色圆底 + 加粗
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(if (isToday) scheme.primary else Color.Transparent)
-            ) {
-                Text(
-                    text = dayNum.toString(),
-                    fontSize = if (isToday) 12.sp else 11.sp,
-                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                    color = when {
-                        isToday -> Color.White
-                        !inMonth -> scheme.onSurfaceVariant.copy(alpha = 0.35f)
-                        else -> scheme.onSurface
-                    }
-                )
-            }
-            // 事项标签（计划 + 行程，至多 3 个，超出显示 +N）：计划标签带迷你进度条，行程标签纯色条
-            val planLabels = plans.take(3)
-            val tripLabels = trips.take((3 - planLabels.size).coerceAtLeast(0))
-            planLabels.forEach { plan ->
-                val goalSec = plan.dailyGoalMinutes * 60L
-                val progress = if (goalSec > 0) {
-                    (viewModel.daySecondsOf(state, plan.id, dayStart) * 100 / goalSec).toInt()
-                } else {
-                    0
-                }
-                val fraction = progress.coerceIn(0, 100) / 100f
-                val baseColor = parseThemeColor(plan.colorHex)
-                // 文字统一深色：把填充调淡（0.28），保证深色文字在任何计划色下都读得清
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 1.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .drawBehind {
-                            // 整行淡色底，再按完成比例叠加深色填充
-                            drawRect(baseColor.copy(alpha = 0.18f))
-                            if (fraction > 0f) {
-                                drawRect(
-                                    color = baseColor.copy(alpha = 0.4f),
-                                    size = Size(size.width * fraction, size.height)
-                                )
-                            }
-                        }
-                        .padding(horizontal = 3.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(4.dp, 10.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(baseColor)
-                    )
-                    Text(
-                        text = plan.title,
-                        fontSize = 8.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f).padding(start = 2.dp)
-                    )
-                    Text(
-                        text = progress.toString(),
-                        fontSize = 7.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            // 行程标签：emoji + 名称，无进度条
-            tripLabels.forEach { trip ->
-                val baseColor = parseThemeColor(trip.colorHex)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 1.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(baseColor.copy(alpha = 0.18f))
-                        .padding(horizontal = 3.dp)
-                ) {
-                    Text(trip.emoji, fontSize = 8.sp)
-                    Text(
-                        text = trip.title,
-                        fontSize = 8.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f).padding(start = 2.dp)
-                    )
-                }
-            }
-            if (plans.size + trips.size > 3) {
-                Text(
-                    text = "+${plans.size + trips.size - 3}",
-                    fontSize = 8.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 3.dp)
-                )
-            }
-        }
+    val secondsByPlan = remember(plans, state.monthLogs, state.timers, dayStart) {
+        plans.associate { plan -> plan.id to viewModel.daySecondsOf(state, plan.id, dayStart) }
     }
+    CalendarGlassDayCell(
+        dayStart = dayStart,
+        inMonth = inMonth,
+        isToday = isToday,
+        isSelected = isSelected,
+        plans = plans,
+        trips = trips,
+        secondsByPlan = secondsByPlan,
+        onClick = onClick,
+        modifier = modifier
+    )
 }
 
 /**
@@ -1370,8 +1333,6 @@ private fun GradientPlanCard(
     onEnterResize: () -> Unit
 ) {
     val base = parseThemeColor(plan.colorHex)
-    // 由计划色派生的深色渐变
-    val deep = Color(base.red * 0.55f, base.green * 0.55f, base.blue * 0.55f)
     val goalSec = plan.dailyGoalMinutes * 60L
     val percent = if (goalSec > 0) {
         (todaySec.toFloat() / goalSec.toFloat() * 100f).toInt()
@@ -1393,7 +1354,7 @@ private fun GradientPlanCard(
                 .fillMaxWidth()
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(22.dp))
-                .background(Brush.linearGradient(listOf(base, deep)))
+                .background(Brush.linearGradient(listOf(lerp(base, Color.White, 0.84f), lerp(base, Color.White, 0.66f))))
                 .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
                 .combinedClickable(
                     onClick = onClick,
@@ -1417,11 +1378,11 @@ private fun GradientPlanCard(
                     .padding(8.dp)
                     .size(timerSize)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.28f))
+                    .background(base)
                     .clickable(onClick = onToggleTimer)
             ) {
                 if (running) {
-                    Text(text = "⏸", color = Color.White, fontSize = if (timerSize == 28.dp) 11.sp else 14.sp)
+                    Text(text = "⏸", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f), fontSize = if (timerSize == 28.dp) 11.sp else 14.sp)
                 } else {
                     Icon(Icons.Default.PlayArrow, contentDescription = "开始计时", tint = Color.White, modifier = Modifier.size(if (timerSize == 28.dp) 16.dp else 20.dp))
                 }
@@ -1458,7 +1419,7 @@ private fun GradientPlanCard(
                     Text(
                         text = "$percent%",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1470,7 +1431,7 @@ private fun GradientPlanCard(
                     Text(
                         text = plan.title,
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1479,17 +1440,17 @@ private fun GradientPlanCard(
                         Text(
                             text = paceText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f),
                             maxLines = 1,
                             modifier = Modifier.padding(top = 2.dp)
                         )
                     }
                     Spacer(modifier = Modifier.weight(1f))
-                    Text(text = "$percent%", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(text = "$percent%", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f), fontWeight = FontWeight.Bold)
                     Text(
                         text = countdownText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1499,14 +1460,14 @@ private fun GradientPlanCard(
                             .fillMaxWidth()
                             .height(5.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.25f))
+                            .background(base.copy(alpha = 0.20f))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White)
+                                .background(base)
                         )
                     }
                 }
@@ -1523,7 +1484,7 @@ private fun GradientPlanCard(
                         Text(
                             text = plan.title,
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1532,7 +1493,7 @@ private fun GradientPlanCard(
                             Text(
                                 text = paceText,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f),
                                 maxLines = 1
                             )
                         }
@@ -1545,13 +1506,13 @@ private fun GradientPlanCard(
                         Text(
                             text = "$percent%",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = countdownText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1561,14 +1522,14 @@ private fun GradientPlanCard(
                                 .fillMaxWidth()
                                 .height(4.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.25f))
+                                .background(base.copy(alpha = 0.20f))
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color.White)
+                                    .background(base)
                             )
                         }
                     }
@@ -1581,7 +1542,7 @@ private fun GradientPlanCard(
                     Text(
                         text = plan.title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -1592,15 +1553,15 @@ private fun GradientPlanCard(
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.22f))
+                                .background(base.copy(alpha = 0.16f))
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
-                            Text(text = paceText, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text(text = paceText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f))
                         }
                     }
                     Spacer(modifier = Modifier.weight(1f))
-                    Text(text = "$percent%", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
-                    Text(text = countdownText, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+                    Text(text = "$percent%", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f), fontWeight = FontWeight.Bold)
+                    Text(text = countdownText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f))
                     Spacer(modifier = Modifier.height(6.dp))
                     // 进度条：完成率可视化
                     Box(
@@ -1608,20 +1569,20 @@ private fun GradientPlanCard(
                             .fillMaxWidth()
                             .height(6.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.25f))
+                            .background(base.copy(alpha = 0.20f))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White)
+                                .background(base)
                         )
                     }
                     Text(
                         text = "今日 ${todaySec / 60}分 · 目标 ${plan.dailyGoalMinutes}分" + if (running) " · 计时中" else "",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
@@ -1633,7 +1594,7 @@ private fun GradientPlanCard(
                     Text(
                         text = plan.title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -1644,10 +1605,10 @@ private fun GradientPlanCard(
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.22f))
+                                .background(base.copy(alpha = 0.16f))
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
-                            Text(text = paceText, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text(text = paceText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f))
                         }
                     }
                     Spacer(modifier = Modifier.weight(1f))
@@ -1656,16 +1617,16 @@ private fun GradientPlanCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(base.copy(alpha = 0.12f))
                             .padding(12.dp)
                     ) {
                         Column {
-                            Text(text = "$percent%", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(text = countdownText, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+                            Text(text = "$percent%", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f), fontWeight = FontWeight.Bold)
+                            Text(text = countdownText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f))
                             Text(
                                 text = "今日 ${todaySec / 60} 分钟",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.7f),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                                 modifier = Modifier.padding(top = 2.dp)
                             )
                         }
@@ -1677,20 +1638,20 @@ private fun GradientPlanCard(
                             .fillMaxWidth()
                             .height(8.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.25f))
+                            .background(base.copy(alpha = 0.20f))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White)
+                                .background(base)
                         )
                     }
                     Text(
                         text = "每日目标 ${plan.dailyGoalMinutes} 分钟" + if (running) " · 计时中" else "",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
@@ -1710,7 +1671,7 @@ private fun GradientPlanCard(
                         Text(
                             text = plan.title,
                             style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1724,13 +1685,13 @@ private fun GradientPlanCard(
                         Text(
                             text = "$percent%",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = countdownText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1745,14 +1706,14 @@ private fun GradientPlanCard(
                                 .width(46.dp)
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.25f))
+                                .background(base.copy(alpha = 0.20f))
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth((percent / 100f).coerceIn(0f, 1f))
                                     .clip(RoundedCornerShape(50))
-                                    .background(Color.White)
+                                    .background(base)
                             )
                         }
                         Text(
@@ -1888,7 +1849,7 @@ private fun RangeDeleteDialog(
         emptyList()
     }
 
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text("按日期范围删除") },
         text = {
@@ -1994,7 +1955,7 @@ private fun RangeDeleteDialog(
                                     }
                                 }
                             )
-                            Text("${plan.icon} ${plan.title}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text("${planIconEmoji(plan.icon)} ${plan.title}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Text(
                                 text = "${plan.dailyGoalMinutes} 分钟/天",
                                 style = MaterialTheme.typography.labelSmall,
@@ -2484,43 +2445,82 @@ private fun NewTripDialog(
     var title by remember { mutableStateOf("") }
     var startDate by remember { mutableStateOf(0L) }
     var endDate by remember { mutableStateOf(0L) }
-    var pickingStart by remember { mutableStateOf(false) }
-    var pickingEnd by remember { mutableStateOf(false) }
+    var pickingRange by remember { mutableStateOf(false) }
     val dateFmt = remember { SimpleDateFormat("yyyy/M/d", Locale.CHINA) }
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text("添加旅游规划") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("行程名称") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                // 起始日期行：点选弹内嵌月历
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // 名称：玻璃胶囊输入
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { pickingStart = true }.padding(vertical = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.50f))
+                        .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 13.dp)
                 ) {
-                    Text("起始日期", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        if (startDate > 0) dateFmt.format(Date(startDate)) else "未选择",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                        modifier = Modifier.size(17.dp)
                     )
+                    Spacer(Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (title.isEmpty()) {
+                            Text(
+                                text = "行程名称，如：川西小环线",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                            )
+                        }
+                        BasicTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
-                // 结束日期行
+                // 起止日期：一次点击直接选整段
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { pickingEnd = true }.padding(vertical = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.45f))
+                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .clickable { pickingRange = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Text("结束日期", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.weight(1f))
+                    Icon(
+                        imageVector = Icons.Default.DateRange,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Text(
-                        if (endDate > 0) dateFmt.format(Date(endDate)) else "未选择",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = if (startDate > 0 && endDate >= startDate) {
+                            "${dateFmt.format(Date(startDate))} – ${dateFmt.format(Date(endDate))}"
+                        } else {
+                            "选择日期范围"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "选择范围",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -2533,21 +2533,15 @@ private fun NewTripDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
-    if (pickingStart) {
-        SimpleMonthPicker(
-            onDismiss = { pickingStart = false },
-            onPick = {
-                startDate = it
-                pickingStart = false
-            }
-        )
-    }
-    if (pickingEnd) {
-        SimpleMonthPicker(
-            onDismiss = { pickingEnd = false },
-            onPick = {
-                endDate = it
-                pickingEnd = false
+    if (pickingRange) {
+        DateRangePickerDialogWrapper(
+            initialStart = if (startDate > 0) startDate else DateUtils.startOfDay(System.currentTimeMillis()),
+            initialEnd = if (endDate > 0) endDate else DateUtils.startOfDay(System.currentTimeMillis()) + 2 * 86_400_000L,
+            onDismiss = { pickingRange = false },
+            onConfirm = { from, to ->
+                startDate = DateUtils.startOfDay(minOf(from, to))
+                endDate = DateUtils.startOfDay(maxOf(from, to))
+                pickingRange = false
             }
         )
     }
@@ -2565,7 +2559,7 @@ private fun SimpleMonthPicker(
     onPick: (Long) -> Unit
 ) {
     var monthStart by remember { mutableStateOf(monthStartForOffset(0)) }
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2616,6 +2610,39 @@ private fun SimpleMonthPicker(
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
+}
+
+/**
+ * 星期胶囊两端的翻月圆钮：高度与胶囊一致（40dp），玻璃白底。
+ *
+ * @param left true 为上一月，false 为下一月
+ * @param enabled 是否可点（到头时变淡）
+ * @param onClick 点击回调
+ */
+@Composable
+private fun MonthArrow(
+    left: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Icon(
+            imageVector = if (left) {
+                Icons.AutoMirrored.Filled.KeyboardArrowLeft
+            } else {
+                Icons.AutoMirrored.Filled.KeyboardArrowRight
+            },
+            contentDescription = if (left) "上一月" else "下一月",
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.72f else 0.26f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
 }
 
 /**

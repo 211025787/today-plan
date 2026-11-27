@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.plan
+package com.focuslist.app.ui.plan
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +50,8 @@ import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.PlanLogEntity
 import com.focuslist.app.data.repo.PlanRepository
 import com.focuslist.app.data.prefs.SettingsStore
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.DateUtils
@@ -183,7 +185,7 @@ fun PlanInsightSheet(
         )
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -257,7 +259,11 @@ private fun PlanHeader(plan: PlanEntity, color: Color) {
                 .clip(CircleShape)
                 .background(color.copy(alpha = 0.16f))
         ) {
-            Text(plan.icon, style = MaterialTheme.typography.titleLarge)
+            PlanIconView(
+                icon = plan.icon,
+                size = 24.dp,
+                tint = color
+            )
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

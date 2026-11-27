@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.travel
+package com.focuslist.app.ui.travel
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -41,7 +41,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import com.focuslist.app.ui.common.DatePickerDialogWrapper
+import com.focuslist.app.ui.common.AppDialog
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
+import com.focuslist.app.ui.common.DateRangePickerDialogWrapper
 import com.focuslist.app.ui.common.TimePickerDialogWrapper
 import com.focuslist.app.ui.common.combineDayAndTime
 import com.focuslist.app.util.DateUtils
@@ -107,10 +110,9 @@ fun TripLibrarySheet(
     var editingEndpoint by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
+    AppSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
@@ -210,7 +212,7 @@ fun TripLibrarySheet(
     }
 
     pendingDelete?.let { trip ->
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("删除「${trip.title}」？") },
             text = { Text("行程里的地点与交通会一起删除，且不可恢复。") },
@@ -230,7 +232,7 @@ fun TripLibrarySheet(
 
     if (editingEndpoint) {
         var draft by remember { mutableStateOf(endpoint) }
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { editingEndpoint = false },
             title = { Text("真实路线服务") },
             text = {
@@ -483,10 +485,9 @@ fun TripPlanSheet(
         legMinutes = plan.legs.map { it.durationMinutes },
         distances = plan.legs.map { it.distanceMeters }
     )
-    ModalBottomSheet(
+    AppSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
     ) {
             Column(
             modifier = Modifier
@@ -788,24 +789,52 @@ fun TripEditDialog(
     var startMinute by remember(initial?.id) {
         mutableStateOf(initial?.startMinuteOfDay?.takeIf { it > 0 } ?: (8 * 60))
     }
-    var pickingStart by remember { mutableStateOf(false) }
-    var pickingEnd by remember { mutableStateOf(false) }
+    var pickingRange by remember { mutableStateOf(false) }
     var pickingStartTime by remember { mutableStateOf(false) }
     val dateFmt = remember { SimpleDateFormat("yyyy/M/d", Locale.CHINA) }
 
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "新建行程" else "编辑行程") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it.take(20) },
-                    label = { Text("行程名称") },
-                    placeholder = { Text("如：川西小环线") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // 名称输入：和「添加计划」同一套玻璃胶囊
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.50f))
+                        .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (title.isEmpty()) {
+                            Text(
+                                text = "行程名称，如：川西小环线",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                            )
+                        }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = title,
+                            onValueChange = { title = it.take(20) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
                 Text(
                     text = "封面",
                     style = MaterialTheme.typography.labelMedium,
@@ -844,22 +873,7 @@ fun TripEditDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { pickingStart = true }
-                        .padding(vertical = 4.dp)
-                ) {
-                    Text("起始日期", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = dateFmt.format(Date(startDate)),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                // 出发时刻：卡片上的行程进度条从这一刻开始往前推
+                // 出发时间：卡片上的行程进度条从这一刻开始往前推
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -875,18 +889,33 @@ fun TripEditDialog(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+                // 起止日期：一次点击直接选整段
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { pickingEnd = true }
-                        .padding(vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.45f))
+                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .clickable { pickingRange = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Text("结束日期", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        imageVector = Icons.Filled.DateRange,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = dateFmt.format(Date(endDate)),
+                        text = "${dateFmt.format(Date(startDate))} – ${dateFmt.format(Date(endDate))}",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "选择范围",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -914,13 +943,15 @@ fun TripEditDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
-    if (pickingStart) {
-        DatePickerDialogWrapper(
-            initialMillis = startDate,
-            onDismiss = { pickingStart = false },
-            onConfirm = { picked ->
-                startDate = DateUtils.startOfDay(picked)
-                pickingStart = false
+    if (pickingRange) {
+        DateRangePickerDialogWrapper(
+            initialStart = startDate,
+            initialEnd = endDate,
+            onDismiss = { pickingRange = false },
+            onConfirm = { from, to ->
+                startDate = DateUtils.startOfDay(minOf(from, to))
+                endDate = DateUtils.startOfDay(maxOf(from, to))
+                pickingRange = false
             }
         )
     }
@@ -931,16 +962,6 @@ fun TripEditDialog(
             onConfirm = { hour, minute ->
                 startMinute = hour * 60 + minute
                 pickingStartTime = false
-            }
-        )
-    }
-    if (pickingEnd) {
-        DatePickerDialogWrapper(
-            initialMillis = endDate,
-            onDismiss = { pickingEnd = false },
-            onConfirm = { picked ->
-                endDate = DateUtils.startOfDay(picked)
-                pickingEnd = false
             }
         )
     }

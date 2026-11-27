@@ -84,7 +84,7 @@ class BackupManager(
                 },
                 plans = planDao.getAllPlans().map {
                     BackupPlan(
-                        id = it.id, title = it.title, icon = it.icon, colorHex = it.colorHex,
+                        id = it.id, title = it.title, icon = it.icon, category = it.category, colorHex = it.colorHex,
                         dailyGoalMinutes = it.dailyGoalMinutes, startDate = it.startDate, endDate = it.endDate,
                         weekdaysMask = it.weekdaysMask, dayRule = it.dayRule,
                         note = it.note, archived = it.archived, sortOrder = it.sortOrder,

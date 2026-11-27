@@ -19,9 +19,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.MaterialTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -36,9 +42,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.focuslist.app.ui.common.AppDialog
+import com.focuslist.app.ui.common.sheetGlassColor
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
 
@@ -65,6 +77,84 @@ fun DatePickerDialogWrapper(initialMillis: Long?, onDismiss: () -> Unit, onConfi
         }
     ) {
         DatePicker(state = state)
+    }
+}
+
+/**
+ * 日期范围选择对话框：一次点击就能同时选起止两天，不用先选开始再选结束。
+ *
+ * @param initialStart 初始开始日期；null 表示今天
+ * @param initialEnd 初始结束日期；null 表示不预选
+ * @param onDismiss 取消回调
+ * @param onConfirm 确认回调，参数为（开始 0 点, 结束 0 点）
+ */
+private val rangeDateFmt = SimpleDateFormat("M/d", Locale.CHINA)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateRangePickerDialogWrapper(
+    initialStart: Long?,
+    initialEnd: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long) -> Unit
+) {
+    val state = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = initialStart,
+        initialSelectedEndDateMillis = initialEnd
+    )
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .frostedPanel(corner = 28.dp)
+        ) {
+            DateRangePicker(
+                state = state,
+                modifier = Modifier.fillMaxWidth().height(470.dp),
+                showModeToggle = false,
+                colors = DatePickerDefaults.colors(
+                    containerColor = Color.Transparent
+                ),
+                title = {
+                    Text(
+                        text = "选择执行区间",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 24.dp, top = 18.dp)
+                    )
+                },
+                headline = {
+                    // 默认标题是全角日期，窄屏会折成两行；这里用短格式压成一行
+                    val start0 = state.selectedStartDateMillis
+                    val end0 = state.selectedEndDateMillis
+                    val text = if (start0 != null && end0 != null) {
+                        "${rangeDateFmt.format(Date(start0))} – ${rangeDateFmt.format(Date(end0))}"
+                    } else {
+                        "点两个日期，一次选完"
+                    }
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(start = 24.dp, bottom = 10.dp)
+                    )
+                }
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(end = 12.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = {
+                    val start0 = state.selectedStartDateMillis
+                    val end0 = state.selectedEndDateMillis ?: start0
+                    if (start0 != null && end0 != null) onConfirm(start0, end0)
+                }) { Text("确定") }
+            }
+        }
     }
 }
 
@@ -99,7 +189,7 @@ fun TimePickerDialogWrapper(
         TimePickerState(initialHour = initialHour, initialMinute = initialMinute, is24Hour = true)
     }
 
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -136,7 +226,7 @@ fun WheelTimePickerDialog(
 ) {
     var hour by remember { mutableIntStateOf(initialHour.coerceIn(0, 23)) }
     var minute by remember { mutableIntStateOf(initialMinute.coerceIn(0, 59)) }
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

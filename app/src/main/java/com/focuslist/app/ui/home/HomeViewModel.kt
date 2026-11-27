@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.home
+package com.focuslist.app.ui.home
 
 import android.content.Context
 import androidx.lifecycle.ViewModel
@@ -134,8 +134,14 @@ class HomeViewModel(
     /** 多选模式下选中的计划 ID 集合；空集表示非多选模式 */
     private val selectedPlanIds = MutableStateFlow<Set<Long>>(emptySet())
 
+    /** 多选模式选中的行程 ID 集合（行程跨多天，删一次所有天都不再出现） */
+    private val selectedTripIds = MutableStateFlow<Set<Long>>(emptySet())
+
     /** 多选模式选中集合（只读暴露） */
     val selectMode: StateFlow<Set<Long>> = selectedPlanIds.asStateFlow()
+
+    /** 多选模式下被选中的行程（只读暴露） */
+    val selectTripMode: StateFlow<Set<Long>> = selectedTripIds.asStateFlow()
 
     /** 搜索关键词（空串表示未进入搜索态） */
     private val query = MutableStateFlow("")
@@ -574,10 +580,21 @@ class HomeViewModel(
     }
 
     /**
+     * 切换某个旅游行程的多选勾选状态。
+     *
+     * @param tripId 行程 ID
+     */
+    fun toggleSelectTrip(tripId: Long) {
+        val current = selectedTripIds.value
+        selectedTripIds.value = if (tripId in current) current - tripId else current + tripId
+    }
+
+    /**
      * 退出多选模式并清空选中集合。
      */
     fun exitSelectMode() {
         selectedPlanIds.value = emptySet()
+        selectedTripIds.value = emptySet()
     }
 
     /**
@@ -655,16 +672,20 @@ class HomeViewModel(
      * 批量删除选中的计划：逐个停计时与删库，完成后退出多选模式。
      */
     fun deleteSelected() {
-        val ids = selectedPlanIds.value
-        if (ids.isEmpty()) {
+        val planIds = selectedPlanIds.value
+        val tripIds = selectedTripIds.value
+        if (planIds.isEmpty() && tripIds.isEmpty()) {
             return
         }
-        ids.forEach { PlanTimerHolder.remove(it) }
+        planIds.forEach { PlanTimerHolder.remove(it) }
         PetReaction.deleted()
         PlanTimerHolder.persist(appContext)
         selectedPlanIds.value = emptySet()
+        selectedTripIds.value = emptySet()
         viewModelScope.launch {
-            ids.forEach { planRepository.delete(it) }
+            planIds.forEach { planRepository.delete(it) }
+            // 行程卡是按天重复绘制的，删掉实体就等于删除它在所有日期上的出现
+            tripIds.forEach { tripRepository.deleteTrip(it) }
         }
     }
 

@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.focus
+package com.focuslist.app.ui.focus
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -70,6 +70,9 @@ import androidx.compose.ui.unit.dp
 import com.focuslist.app.AppContainer
 import com.focuslist.app.data.prefs.TimerSettings
 import com.focuslist.app.timer.FocusTimerService
+import com.focuslist.app.ui.common.AppDialog
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.ChimePlayer
 import com.focuslist.app.data.prefs.PLAN_TONE_CHIME
 import com.focuslist.app.data.prefs.PLAN_TONE_FILE
@@ -307,7 +310,7 @@ fun FocusScreen(container: AppContainer, onOpenStats: () -> Unit = {}) {
 
     // 计划选择弹窗：番茄绑定当天计划，时长自动取计划的每日目标
     if (showTaskPicker) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { showTaskPicker = false },
             title = { Text("选择要专注的计划") },
             text = {
@@ -358,7 +361,7 @@ fun FocusScreen(container: AppContainer, onOpenStats: () -> Unit = {}) {
     // 专注设置弹层：设置页与铃声选择页在同一个弹层内左右切换
     if (showSettings) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
+        AppSheet(
             onDismissRequest = {
                 showSettings = false
                 showTonePicker = false

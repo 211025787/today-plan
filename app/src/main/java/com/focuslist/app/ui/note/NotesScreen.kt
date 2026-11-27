@@ -121,5 +121,5 @@ fun NotesScreen(container: AppContainer, onOpenNote: (Long) -> Unit = {}, onBack
                 }
             }
         }
-    }
+}
 }

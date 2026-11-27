@@ -49,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
 import androidx.compose.ui.unit.sp
 import com.focuslist.app.data.local.entity.TripStopEntity
 import com.focuslist.app.data.travel.TravelPoiClient
@@ -116,10 +118,9 @@ fun PlaceSearchSheet(
         runCatching { focusRequester.requestFocus() }
     }
 
-    ModalBottomSheet(
+    AppSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier

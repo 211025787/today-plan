@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.stats
+package com.focuslist.app.ui.stats
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -244,7 +244,7 @@ fun StatsScreen(
                 }
             )
         }
-    }
+}
 }
 
 /**

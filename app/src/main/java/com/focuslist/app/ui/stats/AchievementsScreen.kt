@@ -127,8 +127,8 @@ fun AchievementsScreen(container: AppContainer, onBack: () -> Unit = {}) {
     ) { padding ->
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
+                .fillMaxSize().padding(padding)
+                
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp)
                 .padding(bottom = 96.dp),
@@ -159,7 +159,7 @@ fun AchievementsScreen(container: AppContainer, onBack: () -> Unit = {}) {
                 }
             }
         }
-    }
+}
 
     val picked = pickedId?.let { id -> states.firstOrNull { it.def.id == id } }
     if (picked != null) {

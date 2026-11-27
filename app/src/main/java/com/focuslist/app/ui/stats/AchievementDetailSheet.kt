@@ -28,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.focuslist.app.data.repo.ACHIEVEMENT_WINDOW_DAYS
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.util.AchievementForecasts
 import com.focuslist.app.util.AchievementState
@@ -65,7 +67,7 @@ fun AchievementDetailSheet(
     }
     val scheme = MaterialTheme.colorScheme
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

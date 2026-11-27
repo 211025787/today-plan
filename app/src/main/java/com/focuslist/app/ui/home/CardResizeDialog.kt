@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.focuslist.app.ui.plan.PlanIconView
 import com.focuslist.app.ui.theme.parseThemeColor
 import kotlin.math.roundToInt
 
@@ -194,7 +195,11 @@ fun CardResizeDialog(
                             .padding(if (preview == PlanCardSize.SMALL) 10.dp else 14.dp),
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Text(text = emoji, fontSize = if (preview == PlanCardSize.SMALL) 20.sp else 28.sp)
+                        PlanIconView(
+                            icon = emoji,
+                            size = if (preview == PlanCardSize.SMALL) 20.dp else 28.dp,
+                            tint = Color.White
+                        )
                         if (preview != PlanCardSize.SMALL) {
                             Text(
                                 text = title,

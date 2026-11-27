@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.parseThemeColor
+import com.focuslist.app.ui.plan.PlanIconView
 import com.focuslist.app.util.DateUtils
 import com.focuslist.app.util.PlanSpan
 import com.focuslist.app.util.PlanSchedule
@@ -210,7 +211,11 @@ private fun TimelineRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.width(LABEL_WIDTH).padding(end = 6.dp)
         ) {
-            Text(text = bar.plan.icon, style = MaterialTheme.typography.labelMedium)
+            PlanIconView(
+                        icon = bar.plan.icon,
+                        size = 14.dp,
+                        tint = bar.plan.let { parseThemeColor(it.colorHex) }
+                    )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = bar.plan.title,

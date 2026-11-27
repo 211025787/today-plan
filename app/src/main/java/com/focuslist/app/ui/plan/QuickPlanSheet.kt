@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.plan
+package com.focuslist.app.ui.plan
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +37,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.focuslist.app.data.local.entity.PlanEntity
+import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.DateUtils
@@ -53,6 +55,8 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.platform.LocalContext
+import com.focuslist.app.util.PlanAdvice
+import com.focuslist.app.util.PlanCategory
 import com.focuslist.app.util.PlanTemplates
 import com.focuslist.app.util.QuickPlanDraft
 import com.focuslist.app.util.QuickPlanParser
@@ -127,7 +131,7 @@ fun QuickPlanSheet(
         // 表单较高，直接完全展开，不要停在半屏还要再滑一下
         skipPartiallyExpanded = true
     )
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    AppSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -270,6 +274,7 @@ private fun QuickPlanDraft.toPlan(colorHex: String): PlanEntity {
     return PlanEntity(
         title = title,
         icon = icon,
+        category = PlanCategory.fromAdvice(PlanAdvice.suggest(title)?.category).storageKey,
         colorHex = colorHex,
         dailyGoalMinutes = dailyGoalMinutes,
         startDate = startDate,

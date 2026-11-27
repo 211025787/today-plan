@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.TripEntity
+import com.focuslist.app.ui.plan.planIconEmoji
 import com.focuslist.app.ui.theme.parseThemeColor
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -169,7 +170,7 @@ fun SearchResultList(
         }) { hit ->
             when (hit) {
                 is HomeSearchHit.PlanHit -> SearchResultCard(
-                    badge = hit.plan.icon,
+                    badge = planIconEmoji(hit.plan.icon),
                     badgeColor = parseThemeColor(hit.plan.colorHex),
                     title = hit.title,
                     ranges = hit.ranges,

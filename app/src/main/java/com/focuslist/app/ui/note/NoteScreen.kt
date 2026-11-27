@@ -54,6 +54,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.focuslist.app.ui.common.AppDialog
+import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.AppContainer
 import com.focuslist.app.data.local.entity.NoteAttachmentEntity
 import com.focuslist.app.data.local.entity.QuickNoteEntity
@@ -63,6 +65,14 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.graphics.SolidColor
 
 /** 备注查看页元信息格式 */
 private val noteMetaFormat = SimpleDateFormat("yyyy-MM-dd EEE HH:mm", Locale.CHINA)
@@ -227,6 +237,7 @@ fun NoteScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                // 必须吃掉 Scaffold 的 padding：否则内容会顶到顶栏底下（标题输入框被盖住）
                 .padding(padding)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
@@ -236,26 +247,67 @@ fun NoteScreen(
         ) {
             if (editing) {
                 // ---------- 编辑态 ----------
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    placeholder = { Text("标题（可选）") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // 标题：玻璃胶囊输入
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.50f))
+                        .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (title.isEmpty()) {
+                            Text(
+                                text = "标题（可选）",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            )
+                        }
+                        BasicTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
 
                 // 关联日期
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.45f))
+                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                         .clickable { showDatePicker = true }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Text("📅 关联日期", style = MaterialTheme.typography.bodyMedium)
+                    Icon(
+                        imageVector = Icons.Default.DateRange,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "关联日期",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                    )
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
                         text = noteDateOnlyFormat.format(Date(noteDate)),
@@ -264,14 +316,31 @@ fun NoteScreen(
                     )
                 }
 
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    placeholder = {
-                        Text("写下你的想法…\n支持 Markdown：# 标题  **加粗**  - 列表  [链接](url)\n在线图片：![](https://…)")
-                    },
-                    modifier = Modifier.fillMaxWidth().height(300.dp)
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.45f))
+                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                        .padding(14.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth().height(280.dp)) {
+                        if (content.isEmpty()) {
+                            Text(
+                                text = "写下你的想法…\n支持 Markdown：# 标题  **加粗**  - 列表  [链接](url)\n在线图片：![](https://…)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            )
+                        }
+                        BasicTextField(
+                            value = content,
+                            onValueChange = { content = it },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
                 Text(
                     text = "正文支持 Markdown 语法，图片可用 ![](地址) 插入",
                     style = MaterialTheme.typography.labelSmall,
@@ -279,9 +348,33 @@ fun NoteScreen(
                 )
 
                 // 附件
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { imagePicker.launch(arrayOf("image/*")) }) { Text("🖼 添加图片") }
-                    OutlinedButton(onClick = { videoPicker.launch(arrayOf("video/*")) }) { Text("🎬 添加视频") }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.55f))
+                            .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(50))
+                            .clickable { imagePicker.launch(arrayOf("image/*")) }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Icon(Icons.Default.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("添加图片", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.55f))
+                            .border(1.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(50))
+                            .clickable { videoPicker.launch(arrayOf("video/*")) }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("添加视频", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
                 if (attachments.isNotEmpty()) {
                     Row(
@@ -402,7 +495,7 @@ fun NoteScreen(
 
     // 删除确认
     if (showDeleteConfirm) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("删除备注") },
             text = { Text("确定删除这条备注？附件引用一并移除，且不可恢复。") },

@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
  * @property id 主键，自增；0 表示未插入
  * @property title 计划名称，最长 50 字
  * @property icon 图标（emoji），卡片左上角展示
+ * @property category 计划分类键，使用 PlanCategory.storageKey，数据库默认 other
  * @property colorHex 计划主题色，格式 "#RRGGBB"，用于卡片色条与进度条
  * @property dailyGoalMinutes 每日目标投入时长（分钟），取值 5-480
  * @property startDate 生效起始日期（当天 0 点时间戳，含）
@@ -32,6 +33,7 @@ data class PlanEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val icon: String = "🎯",
+    val category: String = "other",
     val colorHex: String = "#4772FA",
     val dailyGoalMinutes: Int = 30,
     val startDate: Long,
