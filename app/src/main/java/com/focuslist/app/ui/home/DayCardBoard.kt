@@ -1235,12 +1235,12 @@ private fun PlanFace(
         // 板子上 1×1 和 2×2 / 4×1 的标题、数值左边缘才对得齐。
         // 宽卡右下角挂着缩放手柄，右边多留一截，免得「开始 / 暂停」压在它下面。
         // 管理态不再往左上角塞按钮，左侧内边距和平时保持一致，内容不会横移
-        val startPad = 10.dp
-        val endPad = when {
-            manageMode -> 8.dp
-            narrow -> 12.dp
-            else -> 26.dp
-        }
+        // 所有规格共用同一条内边距：左 12 / 右 26（右边多出的 14dp 是给卡片右下角的缩放手柄让位，
+        // 手柄挂在卡角外侧，如果不让位，按钮会被它压住）。上下也统一 12dp。
+        val startPad = if (dense) 8.dp else 12.dp
+        val endPad = if (dense) 10.dp else 26.dp
+        // 1×1 一格高，上下留 12dp 会把内容挤爆，单独收一档
+        val vertPad = if (dense) 6.dp else 12.dp
         // 标题 / 图标的位置微调（按屏幕像素量，只挪这一行，数值 / 进度条 / 按钮不动）：
         // 竖着排的卡下移（1×1 单独再下移一档）、一行高的宽扁卡上移（2×1 比 3/4×1 多一档）。
         val nudgeDown = with(LocalDensity.current) { 15f.toDp() }
@@ -1359,11 +1359,7 @@ private fun PlanFace(
                             todaySec = todaySec,
                             accent = parseThemeColor(plan.colorHex),
                             showLabel = false,
-                            alignEnd = false,
-                            compact = cols == 2,
-                            scale = scale,
-                            expand = false,
-                            modifier = Modifier,
+                            buttonSize = if (cols <= 2) 34.dp else 38.dp,
                             onToggleTimer = onToggleTimer
                         )
                     }
@@ -1377,9 +1373,8 @@ private fun PlanFace(
                     .padding(
                         start = startPad,
                         end = endPad,
-                        // 上下边距也跟 1×1 一致（5dp）：高卡不再多留 2dp，标题继续贴顶
-                        top = 5.dp,
-                        bottom = 5.dp
+                        top = vertPad,
+                        bottom = vertPad
                     ),
                 verticalArrangement = Arrangement.spacedBy(if (dense) 2.dp else 3.dp)
             ) {
@@ -1389,12 +1384,15 @@ private fun PlanFace(
                     modifier = Modifier.offset(y = if (dense) nudgeDownOneByOne else nudgeDown),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PlanIconBadge(
-                        icon = plan.icon,
-                        side = headIconSize.value.dp * 1.25f,
-                        tint = accent
-                    )
-                    Spacer(modifier = Modifier.width(if (dense) 3.dp else 6.dp))
+                    // 1×1 只有一格宽：徽章 + 标题并排放不下，直接把宽度让给标题
+                    if (!dense) {
+                        PlanIconBadge(
+                            icon = plan.icon,
+                            side = headIconSize.value.dp * 1.25f,
+                            tint = accent
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                     Text(
                         text = plan.title,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
@@ -1404,11 +1402,17 @@ private fun PlanFace(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    // 节奏胶囊挂在标题行右侧：和行程卡的右上角标签占同一条位置，两卡观感一致
-                    if (showChip) {
-                        Spacer(modifier = Modifier.width(if (dense) 3.dp else 6.dp))
+                    // 节奏胶囊：宽卡挂在标题行右侧（和行程卡右上角标签同一条位置）；
+                    // 竖卡宽度只有一格，放右边会被标题挤没，挪到下面单独一行
+                    if (showChip && cols >= 2) {
+                        Spacer(modifier = Modifier.width(6.dp))
                         PaceChip(text = data.paceText!!, fontSize = minorSize)
                     }
+                }
+                // 竖卡：胶囊单独占一行，紧跟在标题下面（下面本来就有一大块留白）
+                if (showChip && cols < 2) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    PaceChip(text = data.paceText!!, fontSize = minorSize)
                 }
                 // 节奏标签和周期信息合并成一行，有「落后 N 天」时也不额外占行
                 if (showRange) {
@@ -1448,7 +1452,7 @@ private fun PlanFace(
                 Spacer(modifier = Modifier.weight(1f))
 
                 // ── 主数值：今日累计 mm:ss（计时中每秒刷新） ──
-                Row(verticalAlignment = Alignment.Bottom) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = elapsedText,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
@@ -1457,8 +1461,16 @@ private fun PlanFace(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    // 1 列卡只有 84dp 宽，「12:12:53」已经占满，百分比挪到下面那行
-                    if (!narrow || dense) {
+                    // 1×1：按钮直接并进这一行右侧，省掉底部一整行，内容才不会挤在一起
+                    if (dense) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        TimerCircleButton(
+                            running = data.running,
+                            accent = parseThemeColor(plan.colorHex),
+                            size = 24.dp,
+                            onToggleTimer = onToggleTimer
+                        )
+                    } else if (!narrow) {
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
                             text = "$percent%",
@@ -1523,29 +1535,36 @@ private fun PlanFace(
                     Spacer(modifier = Modifier.weight(1f))
                 }
 
-                // ── 底部计时状态栏 ──
-                if (!manageMode) {
+                // ── 底部计时状态栏（1×1 的按钮已并入数值行，这里不再重复） ──
+                if (!manageMode && !dense) {
                     TimerBar(
                         running = data.running,
                         todaySec = todaySec,
                         accent = parseThemeColor(plan.colorHex),
+                        // 只有「够宽且有标题行」的卡才放状态文字，窄卡只留按钮
                         showLabel = !dense && !narrow,
-                        alignEnd = !narrow && !dense,
-                        compact = dense || narrow,
-                        scale = scale,
-                        // 1×1：整个卡底铺满胶囊，「开始 / 暂停」不会再被挤出可视区
-                        stretch = dense,
-                        modifier = if (dense) {
-                            Modifier.fillMaxWidth()
-                        } else {
-                            Modifier.fillMaxWidth().padding(end = 6.dp)
+                        // 按钮直径只跟「占几列」走：1×1 略小，2 列标准，3 列以上再大一档。
+                        // 以前按 scale 缩，竖长 1×N 卡会被压成 20dp，几乎点不中。
+                        buttonSize = when {
+                            dense -> 30.dp
+                            cols <= 2 -> 34.dp
+                            else -> 38.dp
                         },
+                        modifier = Modifier.fillMaxWidth(),
                         onToggleTimer = onToggleTimer
                     )
-                } else {
+                } else if (!dense) {
                     // 管理态隐藏了计时按钮，这里补上同样高度的占位，
                     // 让标题/数值/进度条留在原位，不会因为底部少了一块而被「挤走」
-                    Spacer(modifier = Modifier.height(if (dense) 30.dp else 34.dp))
+                    Spacer(
+                        modifier = Modifier.height(
+                            when {
+                                dense -> 30.dp
+                                cols <= 2 -> 34.dp
+                                else -> 38.dp
+                            }
+                        )
+                    )
                 }
             }
         }
@@ -1572,17 +1591,51 @@ private fun PlanFace(
  * @param modifier 外部修饰符
  * @param onToggleTimer 开始 / 暂停回调
  */
+/**
+ * 计时圆形按钮：未运行是白底 + 计划色三角，运行中计划色实心 + 白色暂停条。
+ *
+ * @param running 是否正在计时
+ * @param accent 计划色
+ * @param size 直径
+ * @param onToggleTimer 点击回调
+ */
+@Composable
+private fun TimerCircleButton(
+    running: Boolean,
+    accent: Color,
+    size: Dp,
+    onToggleTimer: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .shadow(if (running) 8.dp else 5.dp, CircleShape)
+            .clip(CircleShape)
+            .background(if (running) accent else Color.White.copy(alpha = 0.96f))
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = if (running) 0.55f else 0.85f),
+                shape = CircleShape
+            )
+            .clickable(onClick = onToggleTimer)
+    ) {
+        Icon(
+            imageVector = if (running) Icons.Default.Pause else Icons.Default.PlayArrow,
+            contentDescription = if (running) "暂停计时" else "开始计时",
+            tint = if (running) Color.White else accent,
+            modifier = Modifier.size(size * 0.52f)
+        )
+    }
+}
+
 @Composable
 private fun TimerBar(
     running: Boolean,
     todaySec: Long,
     accent: Color,
     showLabel: Boolean,
-    alignEnd: Boolean,
-    compact: Boolean,
-    scale: Float,
-    expand: Boolean = true,
-    stretch: Boolean = false,
+    buttonSize: Dp,
     modifier: Modifier = Modifier,
     onToggleTimer: () -> Unit
 ) {
@@ -1592,9 +1645,11 @@ private fun TimerBar(
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
         label = "pulse"
     )
+    // 统一结构：整行铺满，状态文字靠左、圆形按钮靠右（没文字时按钮居右）
     Row(
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (showLabel) Arrangement.SpaceBetween else Arrangement.End
     ) {
         if (showLabel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1613,52 +1668,18 @@ private fun TimerBar(
                         todaySec > 0 -> "已暂停"
                         else -> "未开始"
                     },
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f),
-                    fontSize = (9f * scale).sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                    fontSize = 9.5.sp,
                     maxLines = 1
                 )
             }
         }
-        if (expand && alignEnd) {
-            Spacer(modifier = Modifier.weight(1f))
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (stretch) Arrangement.Center else Arrangement.Start,
-            modifier = Modifier
-                .then(if (stretch) Modifier.fillMaxWidth() else Modifier)
-                .clip(RoundedCornerShape(50))
-                .background(if (running) accent else Color.White.copy(alpha = 0.92f))
-                .border(
-                    width = 1.dp,
-                    color = Color.White.copy(alpha = if (running) 0.6f else 0.45f),
-                    shape = RoundedCornerShape(50)
-                )
-                .clickable(onClick = onToggleTimer)
-                .padding(
-                    horizontal = ((if (compact) 7f else 11f) * scale).dp,
-                    vertical = ((if (compact) 4f else 5f) * scale).dp
-                )
-        ) {
-            Icon(
-                imageVector = if (running) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (running) "暂停计时" else "开始计时",
-                tint = if (running) Color.White else accent,
-                modifier = Modifier.size(((if (compact) 13f else 15f) * scale).dp)
-            )
-            // 文字始终保留：只有图标的胶囊既看不出做什么，也不好点
-            Spacer(modifier = Modifier.width((4f * scale).dp))
-            Text(
-                text = if (running) "暂停" else "开始",
-                color = if (running) Color.White else accent,
-                fontSize = ((if (compact) 9.5f else 10.5f) * scale).sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-        }
-        if (expand && !alignEnd) {
-            Spacer(modifier = Modifier.weight(1f))
-        }
+        TimerCircleButton(
+            running = running,
+            accent = accent,
+            size = buttonSize,
+            onToggleTimer = onToggleTimer
+        )
     }
 }
 
