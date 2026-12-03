@@ -46,7 +46,8 @@ fun AppDialog(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 28.dp, vertical = 32.dp)
-                .frostedPanel(corner = 28.dp)
+                // 无色磨砂玻璃：不带彩色光斑，只留中性白底 + 白霜 + 内高光 + 投影
+                .frostedPanel(corner = 28.dp, baseAlpha = 0.95f, tinted = false)
                 .padding(horizontal = 22.dp, vertical = 20.dp)
         ) {
             Column {

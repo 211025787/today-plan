@@ -1,17 +1,13 @@
 package com.focuslist.app.ui.common
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -30,9 +26,9 @@ val GlassIconButtonTouchSize: Dp = 44.dp
 /**
  * 顶栏轻量玻璃圆形图标按钮。
  *
- * 统计 / 搜索 / 功能菜单等入口共用这一套几何参数（44dp 触控占位内居中 38dp 白玻璃圆、
- * 19dp 图标、白 0.42 底、无描边），避免各处各写一份 `IconButton` 时被默认最小触控尺寸
- * 撑成不同大小，导致顶栏按钮视觉大小与间距不一致。
+ * 统计 / 搜索 / 功能菜单等入口共用这一套几何参数（44dp 触控占位内居中 38dp 玻璃圆、
+ * 19dp 图标），并与设置页卡片共用同一个 [glass] 修饰符：半透明白 + 1px 内高光 + 蓝紫柔投影，
+ * 避免顶栏单独长成一排「扁平白圆」。
  *
  * @param icon 图标
  * @param contentDescription 无障碍描述
@@ -56,8 +52,8 @@ fun GlassCircleIconButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(GlassIconButtonSize)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.42f))
+                // 与设置页卡片同一块玻璃：半透明白 + 1px 内高光 + 柔投影
+                .glass(cornerRadius = GlassIconButtonSize / 2)
                 .clickable(onClick = onClick)
                 .semantics { this.contentDescription = contentDescription }
         ) {

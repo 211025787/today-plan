@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.focuslist.app.ui.theme.LocalIsDarkTheme
 import com.focuslist.app.data.local.entity.TripLegEntity
 import com.focuslist.app.data.local.entity.TripStopEntity
 import com.focuslist.app.util.Gcj02
@@ -354,7 +354,7 @@ fun TravelMap(
     onPickPoint: (LatLon) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalIsDarkTheme.current
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val surface = MaterialTheme.colorScheme.surface

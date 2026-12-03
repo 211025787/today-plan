@@ -1,4 +1,4 @@
-﻿package com.focuslist.app
+package com.focuslist.app
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -37,7 +37,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -84,6 +83,7 @@ import com.focuslist.app.ui.stats.MonthReviewScreen
 import com.focuslist.app.ui.stats.PlanReviewScreen
 import com.focuslist.app.ui.stats.PlanStatsScreen
 import com.focuslist.app.ui.stats.StatsScreen
+import com.focuslist.app.ui.theme.LocalIsDarkTheme
 import com.focuslist.app.ui.theme.FocusListTheme
 import com.focuslist.app.ui.travel.TravelScreen
 import com.focuslist.app.widget.WidgetRefresher
@@ -187,7 +187,7 @@ class MainActivity : ComponentActivity() {
                 val darkTheme = when (settings.themeMode) {
                     "LIGHT" -> false
                     "DARK" -> true
-                    else -> isSystemInDarkTheme()
+                    else -> LocalIsDarkTheme.current
                 }
                 Box(modifier = Modifier.fillMaxSize()) {
                     // 首帧只画开屏页。主界面（NavHost + 日历翻页器 + 卡片板 + 骨架屏）

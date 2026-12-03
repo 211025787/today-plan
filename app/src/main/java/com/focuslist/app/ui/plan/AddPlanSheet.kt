@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.fieldGlassBorder
+import com.focuslist.app.ui.common.fieldGlassFill
 import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.DatePickerDialogWrapper
 import com.focuslist.app.ui.common.GlassCard
@@ -210,8 +212,8 @@ fun AddPlanSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.50f))
-                    .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(16.dp))
+                    .background(fieldGlassFill())
+                    .border(1.dp, fieldGlassBorder(), RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 15.dp)
             ) {
                 Icon(
@@ -400,8 +402,8 @@ fun AddPlanSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.45f))
-                    .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, fieldGlassBorder(), RoundedCornerShape(14.dp))
                     .clickable { showDatePicker = true }
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {

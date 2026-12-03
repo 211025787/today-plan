@@ -2,11 +2,11 @@ package com.focuslist.app.ui.common
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,67 +21,63 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.focuslist.app.ui.theme.LocalIsDarkTheme
 import com.focuslist.app.ui.theme.GlassDarkBorder
 import com.focuslist.app.ui.theme.GlassDarkFill
 import com.focuslist.app.ui.theme.GlassLightBorder
 import com.focuslist.app.ui.theme.GlassLightFill
 
 /**
- * 全应用毛玻璃背景：浅色底 + 四角鲜艳色斑（粉 / 紫 / 蓝 / 橙）。
+ * 全应用玻璃背景：主题背景色底 + 三团低透明度柔光斑（主色 / 琥珀 / 紫）。
  *
- * 色斑用径向渐变自然衰减，观感等于 `backdrop-filter: blur(16px) saturate(180%)` 后的色块。
- * 所有页面共用同一层背景，切换页面时色斑不动，页面上的玻璃面板都从这层色斑上「透」出来。
+ * 光斑只在左上、右上、底部轻轻泛起一层氛围色，衰减半径大、透明度低，
+ * 不会把日历格子压在花色上——也就是重构前那一版的观感。
  *
  * @param modifier 布局修饰符
  * @param content 页面内容
  */
 @Composable
 fun GlassBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalIsDarkTheme.current
+    val primary = MaterialTheme.colorScheme.primary
+    val base = MaterialTheme.colorScheme.background
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().background(base)) {
+        // 柔光斑层：三个低透明径向渐变圆，模拟 iOS 彩色光晕
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-
-            // 底色：近白（深色下深靛蓝），色斑画在上面
-            drawRect(if (dark) Color(0xFF11131F) else Color(0xFFF6F4FD))
-
-            val blobs = if (dark) {
-                listOf(
-                    Color(0xFF7B5CFF) to 0.46f,
-                    Color(0xFF2A7FFF) to 0.42f,
-                    Color(0xFFFF4D8D) to 0.32f,
-                    Color(0xFF17C3B2) to 0.28f
-                )
-            } else {
-                listOf(
-                    Color(0xFFFF6FA8) to 0.46f,
-                    Color(0xFF7C5CFF) to 0.46f,
-                    Color(0xFF2FB8FF) to 0.42f,
-                    Color(0xFFFFA23D) to 0.38f
-                )
-            }
-            // 四个色斑铺满四角、略微探到中间：面板下面的那半块也要有颜色，
-            // 半透明白才会把颜色「洗」成磨砂效果，否则面板和背景分不出来。
-            val spots = listOf(
-                Offset(w * 0.02f, h * 0.02f) to w * 0.92f,
-                Offset(w * 1.02f, h * 0.22f) to w * 0.86f,
-                Offset(w * -0.02f, h * 0.72f) to w * 0.88f,
-                Offset(w * 1.02f, h * 0.96f) to w * 0.90f
+            val alphaMain = if (dark) 0.20f else 0.16f
+            // 左上主色光斑
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primary.copy(alpha = alphaMain), Color.Transparent),
+                    center = Offset(w * 0.15f, h * 0.08f),
+                    radius = w * 0.7f
+                ),
+                radius = w * 0.7f,
+                center = Offset(w * 0.15f, h * 0.08f)
             )
-            blobs.forEachIndexed { index, (color, alpha) ->
-                val (center, radius) = spots[index]
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(color.copy(alpha = alpha), color.copy(alpha = 0f)),
-                        center = center,
-                        radius = radius
-                    ),
-                    radius = radius,
-                    center = center
-                )
-            }
+            // 右上琥珀补光
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFFB300).copy(alpha = alphaMain * 0.7f), Color.Transparent),
+                    center = Offset(w * 0.9f, h * 0.25f),
+                    radius = w * 0.55f
+                ),
+                radius = w * 0.55f,
+                center = Offset(w * 0.9f, h * 0.25f)
+            )
+            // 底部紫色氛围光
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF8E44AD).copy(alpha = alphaMain * 0.6f), Color.Transparent),
+                    center = Offset(w * 0.4f, h * 0.95f),
+                    radius = w * 0.65f
+                ),
+                radius = w * 0.65f,
+                center = Offset(w * 0.4f, h * 0.95f)
+            )
         }
         content()
     }
@@ -100,7 +96,7 @@ fun GlassBackground(modifier: Modifier = Modifier, content: @Composable BoxScope
  */
 @Composable
 fun Modifier.glass(cornerRadius: Dp = 20.dp, fillAlpha: Float? = null): Modifier {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalIsDarkTheme.current
     val shape = RoundedCornerShape(cornerRadius)
     val fill = when {
         fillAlpha != null -> Color.White.copy(alpha = fillAlpha)
@@ -164,6 +160,25 @@ fun FrostedGlassPanel(
 }
 
 /**
+ * 弹层内输入框的玻璃底：亮色主题 50% 白（比面板亮一档，读作「可输入的凹槽」），
+ * 深色主题降到 10% 白——原来写死 50% 在深色下是一块亮灰板，占位文字直接看不见。
+ *
+ * @return 底色
+ */
+@Composable
+fun fieldGlassFill(): Color =
+    Color.White.copy(alpha = if (LocalIsDarkTheme.current) 0.10f else 0.50f)
+
+/**
+ * 配合 [fieldGlassFill] 的 1px 描边：亮色 70% 白，深色压到 18%。
+ *
+ * @return 描边色
+ */
+@Composable
+fun fieldGlassBorder(): Color =
+    Color.White.copy(alpha = if (LocalIsDarkTheme.current) 0.18f else 0.70f)
+
+/**
  * 底部弹层 / 对话框的容器色：高白度半透明。
  *
  * 弹层压在内容之上，白度要比页面级面板高得多才读得清文字，
@@ -173,7 +188,7 @@ fun FrostedGlassPanel(
  */
 @Composable
 fun sheetGlassColor(): Color {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalIsDarkTheme.current
     return if (dark) Color(0xFF1F1F26).copy(alpha = 0.97f) else Color.White.copy(alpha = 0.97f)
 }
 
@@ -206,11 +221,19 @@ fun GlassCard(
  *
  * @param corner 圆角
  * @param topOnly 只圆上方两角（底部弹层用）
+ * @param baseAlpha 底色不透明度；null 表示默认的近实心底（弹层要挡住下面的内容才读得清），
+ *   传 0.3–0.5 之间会变成能透出页面背景的玻璃片，色斑与白雾同步减弱以免又把背景盖住
+ * @param tinted 是否带彩色光斑；false 时只留中性白玻璃（菜单等需要「不要颜色」的场景）
  * @return 修饰符
  */
 @Composable
-fun Modifier.frostedPanel(corner: Dp = 24.dp, topOnly: Boolean = false): Modifier {
-    val dark = isSystemInDarkTheme()
+fun Modifier.frostedPanel(
+    corner: Dp = 24.dp,
+    topOnly: Boolean = false,
+    baseAlpha: Float? = null,
+    tinted: Boolean = true
+): Modifier {
+    val dark = LocalIsDarkTheme.current
     val shape = if (topOnly) {
         RoundedCornerShape(topStart = corner, topEnd = corner)
     } else {
@@ -233,6 +256,18 @@ fun Modifier.frostedPanel(corner: Dp = 24.dp, topOnly: Boolean = false): Modifie
     }
     val base = if (dark) Color(0xFF14141F) else Color(0xFFFBF9FF)
     val shadowColor = if (dark) Color.Black else Color(0xFF4A3FA8)
+    // 透明模式：只铺一层淡底，把「是不是一块玻璃」交给内高光、色斑与投影去交代；
+    // 色斑和白雾同步收一点，否则四团高饱和色叠起来还是会把页面背景糊掉
+    val blobScale = if (baseAlpha == null) 1f else 0.58f
+    val baseFill = if (baseAlpha == null) base else base.copy(alpha = baseAlpha)
+    // 彩色模式那层平铺白雾（无色模式改用下面的白色渐变，见 drawBehind）
+    val veilAlpha = when {
+        baseAlpha == null -> if (dark) 0.10f else 0.16f
+        else -> (if (dark) 0.10f else 0.16f) * blobScale
+    }
+    // 无色模式的上沿/下沿白度：只做中性明暗过渡，像玻璃有厚度，不引入任何色相
+    val sheenTop = if (dark) 0.10f else 0.22f
+    val sheenBottom = if (dark) 0.03f else 0.06f
 
     return this
         .shadow(
@@ -246,7 +281,7 @@ fun Modifier.frostedPanel(corner: Dp = 24.dp, topOnly: Boolean = false): Modifie
         .drawBehind {
             val w = size.width
             val h = size.height
-            drawRect(base)
+            drawRect(baseFill)
             // 四个角各放一团柔光，中间留白，避免整块糊成一片
             val spots = listOf(
                 Offset(-w * 0.05f, -h * 0.10f) to w * 0.95f,
@@ -254,20 +289,33 @@ fun Modifier.frostedPanel(corner: Dp = 24.dp, topOnly: Boolean = false): Modifie
                 Offset(-w * 0.05f, h * 1.05f) to w * 0.90f,
                 Offset(w * 1.05f, h * 1.05f) to w * 0.85f
             )
-            blobs.forEachIndexed { index, (color, alpha) ->
-                val (center, radius) = spots[index]
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(color.copy(alpha = alpha), color.copy(alpha = 0f)),
-                        center = center,
-                        radius = radius
-                    ),
-                    radius = radius,
-                    center = center
+            // 无色模式的这层彩色光斑直接不画：这就是「背景不要颜色」的实现点
+            if (tinted) {
+                blobs.forEachIndexed { index, (color, alpha) ->
+                    val (center, radius) = spots[index]
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                color.copy(alpha = alpha * blobScale),
+                                color.copy(alpha = 0f)
+                            ),
+                            center = center,
+                            radius = radius
+                        ),
+                        radius = radius,
+                        center = center
+                    )
+                }
+                // background: rgba(255,255,255,.16)
+                drawRect(Color.White.copy(alpha = veilAlpha))
+            } else {
+                // 无色版霜面：上下极淡的白色渐变，交代玻璃厚度，不带任何色相
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = sheenTop), Color.White.copy(alpha = sheenBottom))
+                    )
                 )
             }
-            // background: rgba(255,255,255,.16)
-            drawRect(Color.White.copy(alpha = if (dark) 0.10f else 0.16f))
         }
         .drawWithContent {
             drawContent()

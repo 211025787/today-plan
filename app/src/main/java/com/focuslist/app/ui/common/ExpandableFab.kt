@@ -82,7 +82,11 @@ private val BelowEndProvider = object : PopupPositionProvider {
  * @param prominent 是否使用渐变主色大按钮；false 时改为轻量玻璃按钮
  */
 @Composable
-fun ExpandableFab(items: List<FabMenuItem>, modifier: Modifier = Modifier, prominent: Boolean = true) {
+fun ExpandableFab(
+    items: List<FabMenuItem>,
+    modifier: Modifier = Modifier,
+    prominent: Boolean = true
+) {
     var expanded by remember { mutableStateOf(false) }
     // 主按钮渐变色：主题色到稍透亮，配阴影突出悬浮感
     val primary = MaterialTheme.colorScheme.primary
@@ -129,8 +133,9 @@ fun ExpandableFab(items: List<FabMenuItem>, modifier: Modifier = Modifier, promi
                 Column(
                     modifier = Modifier
                         .width(IntrinsicSize.Max)
-                        // 磨砂玻璃片：16% 白 + 鲜艳光斑 + 1px 内高光 + 柔和投影（与全站弹层同一套）
-                        .frostedPanel(corner = 24.dp)
+                        // 拟态玻璃：无色模式（tinted = false）只铺中性白底 + 白色渐变霜面 + 1px 内高光 + 投影，
+                        // 不带任何彩色光斑；底压到 86%，下层日历只留一层极淡的明暗，不跟菜单文字抢视线
+                        .frostedPanel(corner = 24.dp, baseAlpha = 0.86f, tinted = false)
                         .padding(8.dp)
                 ) {
                     items.forEach { item ->
@@ -146,13 +151,13 @@ fun ExpandableFab(items: List<FabMenuItem>, modifier: Modifier = Modifier, promi
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                                 .semantics { contentDescription = item.label }
                         ) {
-                            // emoji 小圆：主题色淡底衬托
+                            // emoji 小圆：主题色淡底衬托（底变透了，这里比原来略提一点才看得出来）
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(primary.copy(alpha = 0.10f))
+                                    .background(primary.copy(alpha = 0.12f))
                             ) {
                                 Text(text = item.icon, style = MaterialTheme.typography.titleMedium)
                             }

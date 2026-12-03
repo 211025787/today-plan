@@ -43,6 +43,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.focuslist.app.ui.common.AppDialog
 import com.focuslist.app.ui.common.AppSheet
+import com.focuslist.app.ui.common.fieldGlassBorder
+import com.focuslist.app.ui.common.fieldGlassFill
 import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.DateRangePickerDialogWrapper
 import com.focuslist.app.ui.common.TimePickerDialogWrapper
@@ -804,8 +806,8 @@ fun TripEditDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.50f))
-                        .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(16.dp))
+                        .background(fieldGlassFill())
+                        .border(1.dp, fieldGlassBorder(), RoundedCornerShape(16.dp))
                         .padding(horizontal = 14.dp, vertical = 14.dp)
                 ) {
                     Icon(
@@ -895,8 +897,8 @@ fun TripEditDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.45f))
-                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, fieldGlassBorder(), RoundedCornerShape(14.dp))
                         .clickable { pickingRange = true }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {

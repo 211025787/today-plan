@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,31 +39,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.TripEntity
+import com.focuslist.app.ui.common.GlassCard
+import com.focuslist.app.ui.theme.LocalIsDarkTheme
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.CalendarCategorySummary
 import com.focuslist.app.util.CalendarMonthSummary
@@ -71,88 +69,96 @@ import com.focuslist.app.util.CalendarSummary
 import com.focuslist.app.util.PlanCategory
 import java.util.Calendar
 
-/** 日历卡片使用的明亮蓝色强调色。 */
-private val CalendarBlue = Color(0xFF668CFF)
-
-/** 完成状态使用的绿色。 */
-private val CalendarDone = Color(0xFF35B98A)
-
-/** 日卡中日期数字所在行的高度：压低一点，好让下面的事项行紧贴数字。 */
-private val DayHeaderHeight = 16.dp
-
-/** 日卡中单条事项行的高度：固定行高，事项从日期数字下方开始排，不再按剩余高度均分。 */
-private val DayPlanRowHeight = 15.dp
-
-/** 今天高亮的渐变起点色（紫）：日期数字块与整格扩散底色同源。 */
-private val TodayGlowStart = Color(0xFF8A76FF)
-
-/** 今天高亮的渐变终点色（蓝）。 */
-private val TodayGlowEnd = Color(0xFF5B8CFF)
-
-/** 今天卡片上的深一档文字色，保证淡紫底上仍可读。 */
-private val TodayInk = Color(0xFF5B4ED0)
+/**
+ * 日格高亮圆角：跟设置页卡片同一套「小圆角玻璃块」语言，但格子更小，所以收窄到 12dp。
+ */
+private val DayCellShape = RoundedCornerShape(12.dp)
 
 /**
- * 月度玻璃统计卡：左侧完成率圆环，右侧展示本月投入最多的四个计划。
+ * 日期那一行的高度（也是日期数字的占位盒）。
+ *
+ * 18dp 时数字离顶部 5dp、离第一条事项 8dp，上一版看起来"数字吊在半空"。
+ * 收到 14dp 后整行上移 4dp，配合 [DayNumberOffsetY] 把数字往下压一点，
+ * 顶部留白和到第一条进度条的距离就一样了（各约 4.5dp）。
+ */
+private val DayDateRowHeight = 14.dp
+
+/**
+ * 日期数字在占位盒里再往下挪的距离。
+ *
+ * 12sp 的行盒是上下对称的，但数字没有下伸部分（descender），墨迹实际贴在行盒顶部，
+ * 所以几何居中看起来偏高 1.5dp 左右——往下挪这么多才是"看起来"居中。
+ */
+private val DayNumberOffsetY = 1.dp
+
+/** 格子内容的内边距：左右同为 2.5dp，这样每行进度条两端的留白跟格子边框完全一致。 */
+private val DayContentStart = 2.5.dp
+private val DayContentEnd = 2.5.dp
+private val DayContentTop = 2.dp
+private val DayContentBottom = 2.dp
+
+/** 日期行相对内容区再往右缩的距离，凑够 6dp 好躲开格子圆角。 */
+private val DayNumberInset = 3.5.dp
+
+/** 事项行左侧分类色条的宽高（3×8dp），颜色即计划色原色。 */
+private val PlanBarWidth = 3.dp
+private val PlanBarHeight = 8.dp
+
+/** 单条事项行的高度上限：再高一条就顶掉下面半条了。 */
+private val PlanLabelHeight = 18.dp
+
+/** 行高下限：行数按格子高度算，行高可以在这个值和上限之间浮动，再低文字就贴上下了。 */
+private val MinPlanLabelHeight = 12.dp
+
+/** 事项行之间的最小间隙：行块本身已经很高，这里只留一道细缝。 */
+private val PlanLabelGap = 1.5.dp
+
+/**
+ * 行间最大间隙。
+ *
+ * 行高被 [PlanLabelHeight] 封顶后，格子底下会剩一截空白（5 条时实测空出 8dp）。
+ * 现在把余量按行分摊到间距上，最多摊到 3dp——间距再大行就散成一块块互不相干的了。
+ * 这样 5 条时正好从日期行铺到格子底边，不多不少。
+ */
+private val PlanLabelMaxGap = 3.dp
+
+/** 日期光晕的横向/纵向半径：横向铺得开，纵向收在日期行里，绝不压到下面的进度条上。 */
+private val GlowRadiusX = 18.dp
+private val GlowRadiusY = 6.5.dp
+
+
+/**
+ * 月度统计卡：左侧完成率圆环，右侧展示本月投入最多的四个计划。
+ *
+ * 直接复用全站共用的 [GlassCard]（半透明白 + 1px 内高光 + 蓝紫柔投影），
+ * 与「我的」页的入口卡是同一块玻璃，首页不再单独长出一套白底卡。
  *
  * @param summary 月度计划完成统计
  * @param modifier 布局修饰符
  */
 @Composable
-internal fun CalendarMonthGlassCard(summary: CalendarMonthSummary, modifier: Modifier = Modifier) {
-    val dark = isSystemInDarkTheme()
-    val shape = RoundedCornerShape(28.dp)
-    val fill = if (dark) {
-        Brush.linearGradient(
-            listOf(
-                Color(0xFF2A2F49).copy(alpha = 0.55f),
-                Color(0xFF20263C).copy(alpha = 0.38f)
-            )
-        )
-    } else {
-        // 面板里再叠一层白会发成「白板子」，这里只留很淡的一层，主要靠面板透出的色斑
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.42f),
-                Color(0xFFF4F1FF).copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.32f)
-            )
-        )
-    }
-    Box(
-        modifier = modifier
-            .height(86.dp)
-            .shadow(
-                elevation = 14.dp,
-                shape = shape,
-                clip = false,
-                ambientColor = CalendarBlue.copy(alpha = 0.16f),
-                spotColor = Color(0xFFB9A8FF).copy(alpha = 0.20f)
-            )
-            .clip(shape)
-            .background(fill)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = if (dark) 0.08f else 0.10f),
-                        Color.Transparent
-                    )
-                )
-            )
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+internal fun CalendarMonthGlassCard(
+    summary: CalendarMonthSummary,
+    modifier: Modifier = Modifier
+) {
+    GlassCard(
+        modifier = modifier.height(86.dp),
+        cornerRadius = 22.dp
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 7.dp)
         ) {
             CompletionRing(percent = summary.percent)
             Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.widthIn(min = 82.dp)) {
+            Column(modifier = Modifier.widthIn(min = 80.dp)) {
                 Text(
                     text = "本月完成率",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                 )
                 Text(
                     text = "${summary.completed} / ${summary.total} 项",
@@ -187,10 +193,11 @@ private fun CompletionRing(percent: Int) {
         animationSpec = tween(durationMillis = 700),
         label = "monthCompletion"
     )
-    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(56.dp)) {
+    val ringDark = LocalIsDarkTheme.current
+    val trackColor = if (ringDark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(54.dp)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeWidth = 6.5.dp.toPx()
+            val strokeWidth = 6.dp.toPx()
             val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
             val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
             drawArc(
@@ -204,7 +211,11 @@ private fun CompletionRing(percent: Int) {
             )
             drawArc(
                 brush = Brush.sweepGradient(
-                    listOf(Color(0xFF6C8CFF), Color(0xFF9B8AFB), Color(0xFF6C8CFF))
+                    if (ringDark) {
+                        listOf(Color(0xFF8AA4FF), Color(0xFFB7A8FF), Color(0xFF8AA4FF))
+                    } else {
+                        listOf(Color(0xFF6C8CFF), Color(0xFF9B8AFB), Color(0xFF6C8CFF))
+                    }
                 ),
                 startAngle = -90f,
                 sweepAngle = 360f * animatedProgress,
@@ -216,7 +227,7 @@ private fun CompletionRing(percent: Int) {
         }
         Text(
             text = "${percent.coerceIn(0, 100)}%",
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -242,7 +253,7 @@ private fun CategoryStat(summary: CalendarCategorySummary, modifier: Modifier = 
             modifier = Modifier
                 .size(25.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(tint.copy(alpha = 0.14f))
+                .background(tint.copy(alpha = 0.16f))
         ) {
             Icon(
                 imageVector = categoryIcon(summary.category),
@@ -254,7 +265,7 @@ private fun CategoryStat(summary: CalendarCategorySummary, modifier: Modifier = 
         Text(
             text = summary.category.label,
             fontSize = 10.5.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
             modifier = Modifier.padding(top = 2.dp)
         )
         Text(
@@ -299,7 +310,12 @@ private fun categoryTint(category: PlanCategory): Color = when (category) {
 }
 
 /**
- * 月历中的玻璃日期卡片，展示日完成率、最多三个事项和底部渐变进度条。
+ * 月历中的日期格：日期数字 + 事项标签行。
+ *
+ * 跟设置页同一套玻璃语言：格子本身不画白卡、不描边，日期数字保持素净；
+ * 只有「今天 / 选中」铺一层很淡的主色圆角底，并把日期数字落成一枚实心主色胶囊，
+ * 让视线先落在那一天上。事项行是「细色条 + 淡色底 + 标题」三样，
+ * 不再叠进度填充，避免 42 个格子一起变成彩色花块。
  *
  * @param dayStart 当天 0 点时间戳
  * @param inMonth 是否属于当前展示月
@@ -307,7 +323,7 @@ private fun categoryTint(category: PlanCategory): Color = when (category) {
  * @param isSelected 是否为最后选中的日期
  * @param plans 当天生效计划
  * @param trips 当天旅游行程
- * @param secondsByPlan 计划 ID 到当天投入秒数的映射
+ * @param secondsByPlan 计划 ID 到当天投入秒数的映射（保留参数以沿用既有调用方）
  * @param onClick 点击日期回调
  * @param modifier 布局修饰符
  */
@@ -323,342 +339,304 @@ internal fun CalendarGlassDayCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val dark = isSystemInDarkTheme()
+    val dark = LocalIsDarkTheme.current
     val scheme = MaterialTheme.colorScheme
     val planProgresses = remember(plans, secondsByPlan) {
         CalendarSummary.dayPlans(plans, secondsByPlan)
     }
-    val daySummary = remember(plans, secondsByPlan) { CalendarSummary.day(plans, secondsByPlan) }
-    val hasContent = plans.isNotEmpty() || trips.isNotEmpty()
     val dayNumber = remember(dayStart) {
         Calendar.getInstance().apply { timeInMillis = dayStart }.get(Calendar.DAY_OF_MONTH)
     }
-    val shape = RoundedCornerShape(14.dp)
-    val fill = if (dark) {
-        Brush.linearGradient(
-            listOf(
-                Color(0xFF30344B).copy(
-                    alpha = when {
-                        isSelected -> 0.82f
-                        hasContent -> 0.58f
-                        else -> 0.34f
-                    }
-                ),
-                Color(0xFF222A40).copy(alpha = if (hasContent) 0.46f else 0.30f)
-            )
-        )
+    // 今天和「点选的日期」要能一眼分开，所以给两套不同的画法：
+    //   今天   = 被点亮：底色最浓 + 1.5dp 实线描边 + 日期背后一团光晕
+    //   选中   = 只是被框住：极淡底色 + 1dp 细描边 + 没有光晕
+    // 两者落在同一天时按「今天」画（今天本来就得第一时间看见）。
+    val isTodayCell = isToday
+    val isSelectedOnly = isSelected && !isToday
+    val highlighted = isTodayCell || isSelectedOnly
+    val highlightFill = if (isTodayCell) {
+        scheme.primary.copy(alpha = if (dark) 0.28f else 0.18f)
     } else {
-        // 日卡在毛玻璃面板里，白色再压低一档：让面板后面的色斑能透过来，
-        // 不要变成「面板里又贴一层白卡片」。
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(
-                    alpha = when {
-                        isSelected -> 0.74f
-                        hasContent -> 0.56f
-                        else -> 0.26f
-                    }
-                ),
-                Color(0xFFF4F5FF).copy(
-                    alpha = when {
-                        isSelected -> 0.50f
-                        hasContent -> 0.28f
-                        else -> 0.13f
-                    }
-                ),
-                Color.White.copy(
-                    alpha = when {
-                        isSelected -> 0.48f
-                        hasContent -> 0.38f
-                        else -> 0.18f
-                    }
-                )
-            )
-        )
+        scheme.primary.copy(alpha = if (dark) 0.12f else 0.07f)
     }
-    // 今天优先于选中：即使今天正好是选中日，也保留紫蓝高亮，只把描边加粗一档
-    val borderColor = when {
-        isToday -> TodayGlowEnd.copy(alpha = if (isSelected) 1f else 0.66f)
-        isSelected -> CalendarBlue.copy(alpha = 0.98f)
-        else -> Color.White.copy(alpha = if (dark) 0.16f else if (hasContent) 0.62f else 0.40f)
-    }
-    val borderWidth = when {
-        isSelected -> 1.6.dp
-        isToday -> 1.2.dp
-        else -> 0.8.dp
-    }
-    // 今天整格压一层扩散渐变：左下角浓一点、左上角跟日期块呼应，一眼扫到当天
-    val todayGlow = TodayGlowStart.copy(alpha = if (dark) 0.34f else 0.44f)
-    val todayGlowSoft = TodayGlowEnd.copy(alpha = if (dark) 0.20f else 0.24f)
+    val highlightBorder = scheme.primary.copy(
+        alpha = when {
+            isTodayCell -> if (dark) 0.62f else 0.50f
+            else -> if (dark) 0.40f else 0.30f
+        }
+    )
+    val highlightBorderWidth = if (isTodayCell) 1.5.dp else 1.dp
 
     BoxWithConstraints(
         modifier = modifier
-            .padding(2.dp)
-            .graphicsLayer { alpha = if (inMonth) 1f else 0.32f }
-            .shadow(
-                elevation = if (isSelected) 12.dp else if (isToday) 9.dp else if (hasContent) 6.dp else 1.dp,
-                shape = shape,
-                clip = false,
-                ambientColor = CalendarBlue.copy(alpha = 0.18f),
-                spotColor = CalendarBlue.copy(alpha = 0.24f)
-            )
-            .clip(shape)
-            .background(fill)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = if (dark) 0.08f else 0.12f),
-                        Color.Transparent
-                    )
-                )
-            )
-            // 扩散底色画在白雾之上，才不会被洗淡
+            // 留一点缝，让高亮块之间不粘在一起；普通格完全透明，不切碎整块玻璃
+            .padding(1.5.dp)
+            .clip(DayCellShape)
+            .background(if (highlighted) highlightFill else Color.Transparent)
+            // 光晕画在「已裁剪的整格」这一层：以前画在内容层上，而内容层自带内边距，
+            // 裁剪边界落在格子内侧 —— 顶上会先露出一条平色带、再突变到最亮（放大后能直接看到直边）。
+            // 挪到这里后边界正好是格子自己的圆角轮廓，衰减只会在格子边缘结束。
+            // 只有「今天」才发光：选中日只是被框住，一发光就和今天分不出来了
             .drawBehind {
-                if (isToday) {
-                    // 左上角：托住日期块的柔和蓝光
-                    val topCenter = Offset(size.width * 0.06f, size.height * 0.02f)
-                    val topRadius = size.width * 0.85f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(todayGlowSoft, Color.Transparent),
-                            center = topCenter,
-                            radius = topRadius
-                        ),
-                        radius = topRadius,
-                        center = topCenter
+                if (isTodayCell) {
+                    // 光晕是一枚横向铺开、纵向压扁的椭圆：
+                    // 圆心对准日期数字，纵向半径只到日期行的下沿就衰减完，
+                    // 所以它绝不会压到下面那几条进度条上（第一版的圆形光晕往下渗，
+                    // 半透明的事项底会把它透出来，看着像把进度条盖住了一层颜色）。
+                    val radius = GlowRadiusX.toPx()
+                    val center = Offset(
+                        x = DayContentStart.toPx() + DayNumberInset.toPx() + DayDateRowHeight.toPx() / 2f,
+                        // 纵向圆心跟数字墨迹的实际中心对齐（占位盒中心 + 那个视觉补偿量）
+                        y = DayContentTop.toPx() + DayDateRowHeight.toPx() / 2f + DayNumberOffsetY.toPx()
                     )
-                    // 左下角：向外扩散的紫色主光
-                    val center = Offset(size.width * 0.18f, size.height * 0.88f)
-                    val radius = size.width * 1.35f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(todayGlow, Color.Transparent),
-                            center = center,
-                            radius = radius
+                    val brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0f to scheme.primary.copy(alpha = 0.46f),
+                            0.40f to scheme.primary.copy(alpha = 0.20f),
+                            0.74f to scheme.primary.copy(alpha = 0.07f),
+                            1f to Color.Transparent
                         ),
-                        radius = radius,
-                        center = center
+                        center = center,
+                        radius = radius
                     )
+                    // 纵横向半径比要在这里先算好：withTransform 的 lambda 里接收者是
+                    // DrawTransform，取不到 DrawScope 的 Dp.toPx()
+                    val scaleY = GlowRadiusY.toPx() / radius
+                    withTransform({
+                        scale(scaleX = 1f, scaleY = scaleY, pivot = center)
+                    }) {
+                        drawCircle(brush = brush, radius = radius, center = center)
+                    }
                 }
             }
-            .border(borderWidth, borderColor, shape)
+            .then(
+                if (highlighted) {
+                    Modifier.border(highlightBorderWidth, highlightBorder, DayCellShape)
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onClick)
-            // 左边/上边多留 1dp：日期块贴着卡片圆角，留少了会被圆角切掉一个斜角
-            .padding(start = 4.dp, end = 2.dp, top = 4.dp, bottom = 3.dp)
+            // 左右同为 2.5dp：一行进度条两端的留白要跟格子边框一模一样，
+            // 日期行自己再缩 DayNumberInset 凑够 6dp 才不出弧
+            .padding(
+                start = DayContentStart,
+                end = DayContentEnd,
+                top = DayContentTop,
+                bottom = DayContentBottom
+            )
     ) {
-        val maxItems = when {
-            maxHeight >= 74.dp -> 3
-            maxHeight >= 56.dp -> 2
-            maxHeight >= 38.dp -> 1
-            else -> 0
+        // 事项行数完全由格子高度决定：能塞几行就塞几行，直到把格子撑满为止，
+        // 不再固定只画 3 条（以前矮屏会压出格子、高屏又空着一大片）。
+        // 行高在 11.5dp–16dp 之间浮动，余量不足以再放一行（<11.5dp）就留给「+N」。
+        // 注意每行标签自带 gap 的上间距，所以「一行」实际占 行高 + 间距，
+        // 算行数时必须用这个组合高度，否则最后一行会被挤出格子底边。
+        // 事项行能用的高度 = 格子内容高 - 日期行 - 底部内边距。
+        // 底部那 2dp 必须在这里扣掉：`maxHeight` 是列的最大约束，行高按它均分后
+        // 最后一行会一路顶到格子边框上（实测底边只剩 0.4dp，另外三边是 2.5dp）。
+        val contentHeight = maxHeight - DayDateRowHeight - DayContentBottom
+        val totalLabels = planProgresses.size + trips.size
+        val maxRows = if (contentHeight < MinPlanLabelHeight + PlanLabelGap) {
+            0
+        } else {
+            (contentHeight / (MinPlanLabelHeight + PlanLabelGap)).toInt()
         }
-        Column(modifier = Modifier.fillMaxSize()) {
+        val slots = totalLabels.coerceAtMost(maxRows)
+        // 每行该占的完整高度（行高 + 间距）：直接拿格子高度均分，
+        // 这样 5 条时刚好从日期行铺到格子底边。以前只按行高上限算，
+        // 5 条会剩 8dp 空白堆在格子底下（实测 contentH 93dp、行只占 85dp）。
+        val rowPitch = if (slots > 0) contentHeight / slots else PlanLabelHeight + PlanLabelGap
+        val labelHeight = if (slots > 0) {
+            minOf(PlanLabelHeight, rowPitch - PlanLabelGap)
+        } else {
+            PlanLabelHeight
+        }
+        // 行高被封顶后剩下的那点零头匀给间距（最多 4dp），
+        // 既把格子正好填满，又不至于把几行拆得七零八落
+        val labelGap = if (slots > 0) {
+            (rowPitch - labelHeight).coerceIn(PlanLabelGap, PlanLabelMaxGap)
+        } else {
+            PlanLabelGap
+        }
+        // 「+N」放在日期那一行的右端，不单独占一行事项的位置——
+        // 否则正常屏幕上事项会少显示一条，反而显得计划少了
+        val showMore = totalLabels > slots
+
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().height(DayHeaderHeight)
+                // 内容区左边只留 4dp 给事项行多用一点宽度，日期行自己再缩一点躲圆角
+                modifier = Modifier.fillMaxWidth().padding(start = DayNumberInset)
             ) {
+                // 日期数字：今天/选中不再铺实心色块，改成数字背后一团向外扩散的主色光晕，
+                // 视觉上像被点亮，也不会像方块那样把格子占满
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(
-                            when {
-                                isToday -> Brush.linearGradient(listOf(TodayGlowStart, TodayGlowEnd))
-                                isSelected -> SolidColor(CalendarBlue)
-                                else -> SolidColor(Color.Transparent)
-                            }
-                        )
+                    modifier = Modifier.size(DayDateRowHeight)
                 ) {
                     Text(
                         text = dayNumber.toString(),
-                        fontSize = 10.sp,
-                        // 行高压到 11sp：默认行距比 16dp 的日期块还高，数字会溢出到底下
-                        lineHeight = 11.sp,
-                        fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
+                        // 不写 lineHeight 会继承 bodyLarge 的 24sp 行高，盒子里
+                        // 数字会被压到偏下；固定 12sp 行高再关掉字框留白，才是真正居中。
+                        // 再叠一个 DayNumberOffsetY：数字没有下伸部分，墨迹实际偏上
+                        modifier = Modifier.offset(y = DayNumberOffsetY),
+                        style = LocalTextStyle.current.copy(
+                            fontSize = 11.5.sp,
+                            lineHeight = 12.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        fontWeight = if (isTodayCell) FontWeight.Bold else FontWeight.Medium,
                         color = when {
-                            isSelected || isToday -> Color.White
-                            else -> scheme.onSurface.copy(alpha = 0.88f)
+                            isTodayCell -> scheme.primary
+                            // 选中日不用高亮色抢今天的风头，只比普通日期重一点
+                            isSelectedOnly -> scheme.primary.copy(alpha = 0.85f)
+                            !inMonth -> scheme.onSurfaceVariant.copy(alpha = 0.32f)
+                            else -> scheme.onSurface.copy(alpha = 0.86f)
                         }
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                if (daySummary.total > 0) {
+                if (showMore) {
+                    Spacer(modifier = Modifier.weight(1f))
                     Text(
-                        text = "${daySummary.percent}%",
+                        text = "+${totalLabels - slots}",
                         fontSize = 8.sp,
-                        lineHeight = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = when {
-                            isToday -> TodayInk
-                            daySummary.percent >= 80 -> CalendarDone
-                            else -> scheme.onSurface.copy(alpha = 0.68f)
-                        }
-                    )
-                }
-            }
-            // 事项行紧接着日期数字往下排：行高固定、不再按剩余高度均分，
-            // 否则每行文字在行内垂直居中，会把第一条事项推离日期数字一大截。
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val visiblePlans = planProgresses.take(maxItems)
-                visiblePlans.forEach { progress ->
-                    DayPlanRow(
-                        progress = progress,
-                        modifier = Modifier.fillMaxWidth().height(DayPlanRowHeight)
-                    )
-                }
-                trips.take((maxItems - visiblePlans.size).coerceAtLeast(0)).forEach { trip ->
-                    DayTripRow(trip = trip)
-                }
-                val hiddenCount = planProgresses.size + trips.size - maxItems
-                if (maxItems > 0 && hiddenCount > 0) {
-                    Text(
-                        text = "+$hiddenCount",
-                        fontSize = 7.sp,
+                        lineHeight = 9.sp,
                         color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 2.dp)
+                        modifier = Modifier.padding(end = 1.dp)
                     )
                 }
             }
-            Spacer(modifier = Modifier.weight(1f))
+            // 事项标签（计划 + 行程，条数由格子高度决定）
+            val planLabels = planProgresses.take(slots)
+            val tripLabels = trips.take((slots - planLabels.size).coerceAtLeast(0))
+            planLabels.forEach { progress ->
+                DayPlanLabel(progress = progress, height = labelHeight, gap = labelGap, dark = dark)
+            }
+            tripLabels.forEach { trip ->
+                DayTripLabel(trip = trip, height = labelHeight, gap = labelGap, dark = dark)
+            }
         }
     }
 }
 
 /**
- * 日卡中的单个规划行：整行就是一条迷你进度条，文字与图标直接落在条上。
+ * 日期格中的单条计划标签：浅色圆角底 + 左侧分类色条 + 标题 + 行尾当日完成率。
  *
- * 配色和参考稿一致：底是柔和粉彩，文字统一用深墨色（所有行同一个色，不跟计划色跑），
- * 彩色只出现在 emoji 图标和进度填充上，整块日历才不会花。
+ * 整行本身就是一根迷你进度条：底色是计划色的淡版，当天投入按比例从左往右叠一层更实的同色，
+ * 所以格子扫一眼就知道「这件事今天做到哪儿了」。文字统一用同一档墨色、不跟计划色跑，
+ * 彩色只出现在色条、底和填充上，一行行叠下来才不会花。
  *
- * @param progress 该规划当日独立进度
+ * @param progress 该规划当日本地进度
+ * @param dark 当前是否深色主题
  */
 @Composable
-private fun DayPlanRow(progress: CalendarPlanDayProgress, modifier: Modifier = Modifier) {
-    val dark = isSystemInDarkTheme()
+private fun DayPlanLabel(
+    progress: CalendarPlanDayProgress,
+    height: androidx.compose.ui.unit.Dp,
+    gap: androidx.compose.ui.unit.Dp,
+    dark: Boolean
+) {
     val baseColor = parseThemeColor(progress.colorHex)
     val fraction = progress.percent.coerceIn(0, 100) / 100f
-    // 轨道/填充都用实色而不是半透明叠色：半透明会跟卡片紫底混成发灰的浊色，配深色文字显脏。
-    // 浅色下把计划色往白里提成柔和的粉彩，深色下往黑里压成暗调。
-    // 0% 的行整行就是轨道，所以稍微留点色（不然是一根白条）；已有填充时轨道再压淡一点，突出进度。
-    val trackColor = if (dark) {
-        lerp(baseColor, Color.Black, if (fraction > 0f) 0.62f else 0.54f)
-    } else {
-        lerp(baseColor, Color.White, if (fraction > 0f) 0.90f else 0.76f)
-    }
-    val fillStart = if (dark) lerp(baseColor, Color.Black, 0.14f) else lerp(baseColor, Color.White, 0.44f)
-    val fillEnd = if (dark) lerp(baseColor, Color.Black, 0.32f) else lerp(baseColor, Color.White, 0.58f)
-    // 文字统一深墨色：彩色底 + 彩色字会显花，参考稿就是彩色底配同一档深色字
-    val titleColor = if (dark) Color.White.copy(alpha = 0.94f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            // 行高 15dp 用 4dp 圆角，接近参考稿那种「小圆角标签」
-            .clip(RoundedCornerShape(4.dp))
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = gap)
+            .height(height)
+            .clip(RoundedCornerShape(3.5.dp))
             .drawBehind {
-                drawRect(trackColor)
+                // 淡色轨道 + 按完成比例叠一层更实的同色
+                drawRect(baseColor.copy(alpha = if (dark) 0.30f else 0.18f))
                 if (fraction > 0f) {
-                    val fillWidth = size.width * fraction
                     drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(fillStart, fillEnd),
-                            startX = 0f,
-                            endX = fillWidth
-                        ),
-                        size = Size(fillWidth, size.height)
+                        color = baseColor.copy(alpha = 0.40f),
+                        size = Size(size.width * fraction, size.height)
                     )
                 }
             }
-            .padding(start = 3.dp, end = 2.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "${progress.category.label} · ${progress.title}，完成 ${progress.percent}%"
-            }
+            .padding(horizontal = 3.dp)
     ) {
-        // 左侧分类色条：3dp 宽的小圆角竖条。15dp 高的行里塞彩色 emoji 太碎太花，
-        // 改成参考稿那种「一根实色小条」——颜色照样能分辨分类，但整行干净。
         Box(
             modifier = Modifier
-                .width(3.dp)
-                .height(9.dp)
+                // 行被压到 11.5dp 时色条也跟着收：上下各留 1.5dp，不会顶出这一行
+                .size(PlanBarWidth, minOf(PlanBarHeight, height - 3.dp))
                 .clip(RoundedCornerShape(1.5.dp))
                 .background(baseColor)
         )
         Text(
             text = progress.title,
-            fontSize = 8.5.sp,
-            // 固定紧凑行高：行高收到 15dp 后，默认行距会把文字压得偏下/发虚
-            lineHeight = 11.sp,
-            fontWeight = FontWeight.Medium,
+            // 只给 fontSize 不给 lineHeight 时，行高会沿用 MaterialTheme 的 24sp，
+            // 14dp 的行里文字被裁掉上下两截、看着也偏下；再把 includeFontPadding 关掉，
+            // 去掉字框自带的那圈上下留白，文字才会真正落在这一行的垂直中线上
+            style = LocalTextStyle.current.copy(
+                fontSize = 8.sp,
+                lineHeight = 10.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            color = titleColor,
-            modifier = Modifier.weight(1f).padding(start = 4.dp)
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+            modifier = Modifier.weight(1f).padding(start = 2.5.dp)
+        )
+        // 行尾完成率：0% 时就是一个灰色的 0，和原来那版一模一样
+        Text(
+            text = progress.percent.toString(),
+            style = LocalTextStyle.current.copy(
+                fontSize = 7.sp,
+                lineHeight = 9.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
 
-
 /**
- * 日卡中的旅游行程行，行程不参与计划完成率计算。
+ * 日期格中的单条旅游行程标签：与计划行同一套形态（浅色底 + 分类色条 + 标题），
+ * 但颜色取行程自己的主题色，不参与完成率计算，所以没有行尾数字。
  *
  * @param trip 旅游行程实体
+ * @param dark 当前是否深色主题
  */
 @Composable
-private fun DayTripRow(trip: TripEntity) {
-    val tripColor = parseThemeColor(trip.colorHex)
+private fun DayTripLabel(
+    trip: TripEntity,
+    height: androidx.compose.ui.unit.Dp,
+    gap: androidx.compose.ui.unit.Dp,
+    dark: Boolean
+) {
+    val baseColor = parseThemeColor(trip.colorHex)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .height(15.dp)
-            .padding(horizontal = 2.dp)
+            .padding(top = gap)
+            .height(height)
+            .clip(RoundedCornerShape(3.5.dp))
+            .background(baseColor.copy(alpha = if (dark) 0.30f else 0.18f))
+            .padding(horizontal = 3.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(5.dp)
-                .clip(RoundedCornerShape(50))
-                .background(tripColor)
+                // 行被压到 11.5dp 时色条也跟着收：上下各留 1.5dp，不会顶出这一行
+                .size(PlanBarWidth, minOf(PlanBarHeight, height - 3.dp))
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(baseColor)
         )
         Text(
             text = trip.title,
-            fontSize = 10.sp,
+            style = LocalTextStyle.current.copy(
+                fontSize = 8.sp,
+                lineHeight = 10.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
-            modifier = Modifier.weight(1f).padding(start = 3.dp)
-        )
-    }
-}
-
-/**
- * 通用渐变进度条，提供半透明轨道和圆角进度填充。
- *
- * @param progress 进度比例，调用方传入 0..1，绘制时会再次约束范围
- * @param brush 进度填充渐变
- * @param trackBrush 轨道渐变；null 时使用默认浅灰轨道
- * @param modifier 布局修饰符
- */
-@Composable
-private fun GlassProgressBar(progress: Float, brush: Brush, modifier: Modifier = Modifier, trackBrush: Brush? = null) {
-    val defaultTrack = Brush.horizontalGradient(
-        listOf(
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
-        )
-    )
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(trackBrush ?: defaultTrack)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(progress.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .background(brush)
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
+            modifier = Modifier.weight(1f).padding(start = 2.5.dp)
         )
     }
 }

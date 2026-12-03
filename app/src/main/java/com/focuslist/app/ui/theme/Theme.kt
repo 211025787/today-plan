@@ -4,6 +4,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
@@ -64,6 +66,15 @@ fun parseThemeColor(hex: String): Color {
 }
 
 /**
+ * 当前实际生效的深浅色。
+ *
+ * App 里「跟随系统 / 强制浅色 / 强制深色」是用户设置，和系统的 `isSystemInDarkTheme()`
+ * 不一定一致（用户可以在亮着的系统上把 App 设成深色）。所有配色判断都必须读这个，
+ * 否则会出现「背景按浅色画、文字按深色给」→ 白底白字。
+ */
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
+
+/**
  * 应用 Compose 主题：iOS 玻璃拟态配色，支持深浅色与主题色切换。
  *
  * @param themeMode SYSTEM 跟随系统、LIGHT 浅色、DARK 深色
@@ -122,5 +133,7 @@ fun FocusListTheme(themeMode: String = "SYSTEM", themeColorHex: String = "#4772F
             outline = Color(0xFFD1D1D6).copy(alpha = 0.7f)
         )
     }
-    MaterialTheme(colorScheme = colorScheme, content = content)
+    CompositionLocalProvider(LocalIsDarkTheme provides dark) {
+        MaterialTheme(colorScheme = colorScheme, content = content)
+    }
 }

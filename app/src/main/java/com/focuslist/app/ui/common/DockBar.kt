@@ -1,5 +1,6 @@
 package com.focuslist.app.ui.common
 
+import com.focuslist.app.ui.theme.LocalIsDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -90,7 +91,11 @@ fun GlassDockBar(items: List<DockItem>, currentRoute: String?, onSelect: (DockIt
                     spotColor = Color(0xFF6C7BA8).copy(alpha = 0.14f)
                 )
                 // 只给很薄一层白色，让底下的梦幻背景透出来，形成半透明玻璃胶囊
-                .glass(cornerRadius = 36.dp, fillAlpha = 0.30f)
+                .glass(
+                    cornerRadius = 36.dp,
+                    // 暗色下白色填充会发亮，收成薄薄一层
+                    fillAlpha = if (LocalIsDarkTheme.current) 0.08f else 0.30f
+                )
                 .padding(horizontal = 8.dp)
         ) {
             items.forEach { item ->

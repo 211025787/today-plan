@@ -230,12 +230,18 @@ fun FocusScreen(container: AppContainer, onOpenStats: () -> Unit = {}) {
                 }
                 Text(
                     text = DateUtils.formatCountdown(timer.remainSec),
-                    style = MaterialTheme.typography.displayMedium
+                    style = MaterialTheme.typography.displayMedium,
+                    // 显式给颜色：深色主题下不能被默认内容色染成黑色
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            Text(text = "本轮已完成 ${timer.cyclePomos} 个番茄", style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = "本轮已完成 ${timer.cyclePomos} 个番茄",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 

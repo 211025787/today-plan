@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -83,9 +85,11 @@ fun Modifier.antiBurnInDrift(active: Boolean, range: Dp = 6.dp): Modifier {
  *
  * @param modifier 布局修饰符
  * @param alpha 光斑透明度，默认 0.10
+ * @param tint 光晕基色：传入正在计时的卡片色，三个光斑就取它的深浅三档，
+ *   背景跟着卡片一起变色；null 时退回主题色 / 琥珀 / 紫三色（无卡片色可用的兜底）
  */
 @Composable
-fun AntiBurnInGlow(modifier: Modifier = Modifier, alpha: Float = 0.10f) {
+fun AntiBurnInGlow(modifier: Modifier = Modifier, alpha: Float = 0.10f, tint: Color? = null) {
     val transition = rememberInfiniteTransition(label = "burnInGlow")
     val t by transition.animateFloat(
         initialValue = 0f,
@@ -93,28 +97,31 @@ fun AntiBurnInGlow(modifier: Modifier = Modifier, alpha: Float = 0.10f) {
         animationSpec = infiniteRepeatable(tween(24000, easing = LinearEasing), RepeatMode.Restart),
         label = "glowPhase"
     )
-    val primary = MaterialTheme.colorScheme.primary
-    val amber = Color(0xFFFFB300)
-    val violet = Color(0xFF8E44AD)
+    // 三档同色系：本色 + 提亮两档，叠在一起才是「一片该颜色的光」而不是三块撞色的斑。
+    // 太浅的卡片色（柠檬黄、浅粉）直接铺上去在浅背景上看不出来，先压深一点再提亮。
+    val base = tint?.let { if (it.luminance() > 0.75f) lerp(it, Color.Black, 0.22f) else it }
+    val c1 = base ?: MaterialTheme.colorScheme.primary
+    val c2 = base?.let { lerp(it, Color.White, 0.20f) } ?: Color(0xFFFFB300)
+    val c3 = base?.let { lerp(it, Color.White, 0.42f) } ?: Color(0xFF8E44AD)
     Canvas(modifier = modifier.fillMaxSize()) {
         val angle = t * 2f * PI.toFloat()
         val w = size.width
         val h = size.height
         // 三个光斑各自沿椭圆轨迹缓慢漂移，产生持续的明暗流动
         drawGlow(
-            color = primary,
+            color = c1,
             center = Offset(w * (0.30f + 0.18f * cos(angle)), h * (0.22f + 0.10f * sin(angle))),
             radius = w * 0.65f,
             alpha = alpha
         )
         drawGlow(
-            color = amber,
+            color = c2,
             center = Offset(w * (0.76f + 0.14f * cos(angle + 2.1f)), h * (0.48f + 0.16f * sin(angle + 2.1f))),
             radius = w * 0.55f,
             alpha = alpha * 0.8f
         )
         drawGlow(
-            color = violet,
+            color = c3,
             center = Offset(w * (0.45f + 0.20f * cos(angle + 4.2f)), h * (0.82f + 0.10f * sin(angle + 4.2f))),
             radius = w * 0.60f,
             alpha = alpha * 0.7f

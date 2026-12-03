@@ -110,7 +110,8 @@ fun DateRangePickerDialogWrapper(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .frostedPanel(corner = 28.dp)
+                // 无色磨砂玻璃，和底部弹层、右上角菜单保持一致
+                .frostedPanel(corner = 28.dp, baseAlpha = 0.95f, tinted = false)
         ) {
             DateRangePicker(
                 state = state,

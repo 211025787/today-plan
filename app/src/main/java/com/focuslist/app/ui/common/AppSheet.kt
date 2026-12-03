@@ -54,7 +54,9 @@ fun AppSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .frostedPanel(corner = 28.dp, topOnly = true)
+                // 无色磨砂玻璃：中性白底 88% + 上下淡白霜面 + 1px 内高光 + 投影，
+                // 不带彩色光斑；下层日历只透出一层极淡的明暗（和右上角菜单同一套观感）
+                .frostedPanel(corner = 28.dp, topOnly = true, baseAlpha = 0.95f, tinted = false)
         ) {
             if (dragHandle) {
                 Box(

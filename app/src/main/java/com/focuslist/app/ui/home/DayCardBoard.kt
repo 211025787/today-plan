@@ -87,6 +87,7 @@ import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.TripEntity
 import com.focuslist.app.data.local.entity.TripLegEntity
 import com.focuslist.app.data.local.entity.TripStopEntity
+import com.focuslist.app.ui.theme.LocalIsDarkTheme
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.ui.plan.IconBadge
 import com.focuslist.app.ui.plan.PlanIconBadge
@@ -1036,12 +1037,14 @@ private fun PlanBoardCard(
                 ambientColor = base.copy(alpha = 0.70f),
                 spotColor = base.copy(alpha = 0.60f)
             )
-            .edgeGlow()
+            .edgeGlow(dark = LocalIsDarkTheme.current)
             .clip(shape)
             .glassCard(
                 base = base,
                 deep = deep,
                 cornerDp = cornerDp,
+                // 暗色下换成深色玻璃，白字才压得住
+                dark = LocalIsDarkTheme.current,
                 // 计划卡的白雾收一半：压深之后再加那么多白会把橙色洗成土黄
                 haze = 0.55f,
                 // 亮度封顶 0.42：和行程卡那个深蓝落在同一档，青/橙不再显得「荧光」
@@ -1771,12 +1774,13 @@ private fun TripBoardCard(
                 ambientColor = base.copy(alpha = 0.70f),
                 spotColor = base.copy(alpha = 0.60f)
             )
-            .edgeGlow()
+            .edgeGlow(dark = LocalIsDarkTheme.current)
             .clip(shape)
             .glassCard(
                 base = base,
                 deep = deep,
-                cornerDp = cornerDp
+                cornerDp = cornerDp,
+                dark = LocalIsDarkTheme.current
             )
             .cardBodyGestures(
                 key = -trip.id,
@@ -2307,7 +2311,7 @@ private fun TripBadge(width: Dp, modifier: Modifier = Modifier, minSp: Float = 0
  *
  * @param cornerDp 卡片圆角
  */
-private fun Modifier.edgeGlow(): Modifier = drawBehind {
+private fun Modifier.edgeGlow(dark: Boolean = false): Modifier = drawBehind {
     // 光源放在卡片外一点，避免在内侧形成一圈亮边
     val offset = 12.dp.toPx()
     val center = Offset(size.width + offset, size.height + offset)
@@ -2315,8 +2319,9 @@ private fun Modifier.edgeGlow(): Modifier = drawBehind {
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.08f),
+                // 暗色下白光是「脏亮」，压到几乎不可见
+                Color.White.copy(alpha = if (dark) 0.05f else 0.22f),
+                Color.White.copy(alpha = if (dark) 0.02f else 0.08f),
                 Color.Transparent
             ),
             center = center,
@@ -2346,27 +2351,38 @@ private fun Modifier.glassCard(
     base: Color,
     deep: Color,
     cornerDp: Dp,
+    dark: Boolean = false,
     haze: Float = 1f,
     lumaCap: Float = 1f
 ): Modifier = drawBehind {
     val corner = CornerRadius(cornerDp.toPx(), cornerDp.toPx())
-    // 和全站其它玻璃卡同一套语言：计划色往白里提成粉彩，深墨色文字压在上面。
-    // 1px 内高光 + 顶部白雾负责通透感，不再用深色实底 + 白字那套「彩色卡片」。
-    val top = androidx.compose.ui.graphics.lerp(base, Color.White, 0.93f)
-    val bottom = androidx.compose.ui.graphics.lerp(base, Color.White, 0.60f)
+    // 亮色：计划色往白里提成粉彩，深墨文字压上去。
+    // 暗色：反过来往黑里压成深色玻璃——不然白字压在粉彩上根本看不清。
+    val top: Color
+    val bottom: Color
+    if (dark) {
+        top = androidx.compose.ui.graphics.lerp(base, Color(0xFF0B0B0E), 0.55f)
+        bottom = androidx.compose.ui.graphics.lerp(base, Color(0xFF0B0B0E), 0.74f)
+    } else {
+        top = androidx.compose.ui.graphics.lerp(base, Color.White, 0.93f)
+        bottom = androidx.compose.ui.graphics.lerp(base, Color.White, 0.60f)
+    }
     drawRoundRect(
         brush = Brush.verticalGradient(listOf(top, bottom)),
         cornerRadius = corner
     )
     drawRoundRect(
         brush = Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.34f), Color.Transparent)
+            listOf(Color.White.copy(alpha = if (dark) 0.10f else 0.34f), Color.Transparent)
         ),
         cornerRadius = corner
     )
     drawRoundRect(
         brush = Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.88f), Color.White.copy(alpha = 0.26f))
+            listOf(
+                Color.White.copy(alpha = if (dark) 0.24f else 0.88f),
+                Color.White.copy(alpha = if (dark) 0.06f else 0.26f)
+            )
         ),
         cornerRadius = corner,
         style = Stroke(width = 1.dp.toPx())

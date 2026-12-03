@@ -1,4 +1,4 @@
-package com.focuslist.app.ui.home
+﻿package com.focuslist.app.ui.home
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,7 +17,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -99,12 +98,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
 
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -125,6 +121,8 @@ import com.focuslist.app.AppContainer
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.TripEntity
 import com.focuslist.app.ui.common.AppDialog
+import com.focuslist.app.ui.common.fieldGlassBorder
+import com.focuslist.app.ui.common.fieldGlassFill
 import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.AntiBurnInGlow
 import com.focuslist.app.ui.common.DayDetailState
@@ -140,6 +138,7 @@ import com.focuslist.app.ui.plan.QuickPlanSheet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.focuslist.app.ui.theme.LocalIsDarkTheme
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.ui.plan.planIconEmoji
 import com.focuslist.app.util.CalendarLunarText
@@ -295,6 +294,17 @@ fun CalendarHomeScreen(
 
     // 是否有计划正在计时：用于防烧屏（页面持续微动 + 隐藏 Dock）
     val anyPlanRunning = state.timers.values.any { it.running }
+    // 计时中背景光晕跟着卡片色走：多张卡同时计时时随机挑一张取色。
+    // key 用「正在跑的 id 列表」而不是整份 timers——秒表每秒刷新一次，
+    // 用 timers 当 key 会每秒重新抽签，背景颜色就会闪。
+    val runningPlanIds = state.plans.filter { state.timers[it.id]?.running == true }.map { it.id }
+    val timerGlowTint = remember(runningPlanIds) {
+        state.plans
+            .filter { it.id in runningPlanIds }
+            .map { parseThemeColor(it.colorHex) }
+            .takeIf { it.isNotEmpty() }
+            ?.random()
+    }
 
     // 每分钟刷新时钟，并同步跨午夜后的“今天”，保证副标题和计时统计使用新日期。
     var nowMinute by remember { mutableStateOf(DateUtils.minuteOfDay(System.currentTimeMillis())) }
@@ -487,8 +497,9 @@ fun CalendarHomeScreen(
         ?: highlightedDay?.takeIf { it >= displayMonthStart && it < nextDisplayMonthStart }
         ?: todayStart
 
+
     Scaffold(
-        modifier = Modifier,
+        // 背景交回全站统一的玻璃背景（淡蓝→淡紫→淡粉渐变 + 柔光斑），首页不再单独铺色
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
@@ -649,6 +660,7 @@ fun CalendarHomeScreen(
                 if (calendarMounted) {
                     // 填满剩余屏幕高度：星期表头固定，月份网格按行均分其余空间；
                     // 底部留出系统导航条 + 悬浮 Dock 栏（62+10*2=82dp，再加 6dp 间隙）的空间
+                    // 顶部统计胶囊与星期胶囊独立在外，只有中间的月网格套一层玻璃边框
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -664,18 +676,18 @@ fun CalendarHomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp)
-                                .padding(bottom = 6.dp)
+                                .padding(bottom = 10.dp)
                         )
 
-                                // 一整条玻璃胶囊：左边翻月、中间 7 个星期、右边翻月都在同一个胶囊里
+                                // 翻月 + 7 个星期压成一条：不铺玻璃，只留文字与箭头，
+                                // 让整块日历（表头 + 网格）都直接落在首页背景上
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 12.dp)
+                                        .padding(bottom = 10.dp)
                                         .height(40.dp)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(Color.White.copy(alpha = 0.44f))
                                         .padding(horizontal = 4.dp)
                                 ) {
                                     MonthArrow(
@@ -710,25 +722,33 @@ fun CalendarHomeScreen(
                                         }
                                     }
                                 }
-                                // 月份网格翻页器：左右滑动跟手移动，松手后惯性吸附到相邻月（一次至多翻一页）
-                                HorizontalPager(
-                                    state = pagerState,
-                                    flingBehavior = PagerDefaults.flingBehavior(
+                                // 月份网格：透明容器，网格只靠留白与「今天 / 选中」高亮分隔，
+                                // 不再给整块日历铺白底
+                                CalendarMonthPanel(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp)
+                                ) {
+                                    HorizontalPager(
                                         state = pagerState,
-                                        pagerSnapDistance = PagerSnapDistance.atMost(1)
-                                    ),
-                                    beyondBoundsPageCount = 1,
-                                    modifier = Modifier.fillMaxWidth().weight(1f)
-                                ) { page ->
-                                    HomeMonthGrid(
-                                        state = state,
-                                        viewModel = viewModel,
-                                        monthStart = monthStartForOffset(page - PAGER_INITIAL_PAGE),
-                                        selectedDay = highlightedDay,
-                                        onSelectDay = { day ->
-                                            if (!pagerState.isScrollInProgress) viewModel.selectDay(day)
-                                        }
-                                    )
+                                        flingBehavior = PagerDefaults.flingBehavior(
+                                            state = pagerState,
+                                            pagerSnapDistance = PagerSnapDistance.atMost(1)
+                                        ),
+                                        beyondBoundsPageCount = 1,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) { page ->
+                                        HomeMonthGrid(
+                                            state = state,
+                                            viewModel = viewModel,
+                                            monthStart = monthStartForOffset(page - PAGER_INITIAL_PAGE),
+                                            selectedDay = highlightedDay,
+                                            onSelectDay = { day ->
+                                                if (!pagerState.isScrollInProgress) viewModel.selectDay(day)
+                                            }
+                                        )
+                                    }
                                 }
                     }
                 }
@@ -866,9 +886,9 @@ fun CalendarHomeScreen(
                     var notesExpanded by remember(day) { mutableStateOf(false) }
 
                     Box(modifier = Modifier.fillMaxSize().antiBurnInDrift(anyPlanRunning)) {
-                        // 计时中叠加呼吸光晕，画面持续流动
+                        // 计时中叠加呼吸光晕，画面持续流动；颜色取正在计时的卡片色
                         if (anyPlanRunning) {
-                            AntiBurnInGlow()
+                            AntiBurnInGlow(tint = timerGlowTint)
                         }
                         // 单格宽度 = (屏宽 - 左右内边距 - 3个列间距) / 4 列
                         val cellWidth = (LocalConfiguration.current.screenWidthDp.dp - 12.dp * 2 - 10.dp * 3) / 4
@@ -1233,7 +1253,7 @@ private fun HomeMonthGrid(
     val today = DateUtils.startOfDay(System.currentTimeMillis())
     val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
 
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp)) {
         repeat(6) { row ->
             // 6 行按权重均分翻页器高度，屏幕越高格子越高
             Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -2458,8 +2478,8 @@ private fun NewTripDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White.copy(alpha = 0.50f))
-                        .border(1.dp, Color.White.copy(alpha = 0.70f), RoundedCornerShape(16.dp))
+                        .background(fieldGlassFill())
+                        .border(1.dp, fieldGlassBorder(), RoundedCornerShape(16.dp))
                         .padding(horizontal = 14.dp, vertical = 13.dp)
                 ) {
                     Icon(
@@ -2495,8 +2515,8 @@ private fun NewTripDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.45f))
-                        .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, fieldGlassBorder(), RoundedCornerShape(14.dp))
                         .clickable { pickingRange = true }
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
@@ -2666,7 +2686,8 @@ private fun CalendarSkeleton() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(scheme.background)
+            // 不再铺一整块底色：日历本身已经是透明的，骨架也直接浮在首页渐变背景上，
+            // 加载完淡出时不会出现「从纯色底切到渐变底」的一下跳变
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
             .padding(top = 96.dp, bottom = 104.dp)
@@ -2727,6 +2748,25 @@ private fun CalendarSkeleton() {
             )
         }
     }
+}
+
+/**
+ * 月网格容器：**不铺任何底色**。
+ *
+ * 首页背景是整屏的淡蓝→淡紫→淡粉渐变加柔光斑，日历再盖一层半透明白玻璃，
+ * 在浅色主题下会显出一块偏灰的方块，跟背景分成两层。这里直接把面板做成透明，
+ * 只有「今天 / 选中」的格子自带淡主色底，日期数字与事项行自己带色，
+ * 整块日历就浮在背景上，和首页融成一片。
+ *
+ * @param modifier 布局修饰符
+ * @param content 网格内容
+ */
+@Composable
+private fun CalendarMonthPanel(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(modifier = modifier, content = content)
 }
 
 /**
