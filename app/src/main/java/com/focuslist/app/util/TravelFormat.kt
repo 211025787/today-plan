@@ -59,6 +59,31 @@ object TravelFormat {
     }
 
     /**
+     * 卡片上用的紧凑时长：超过 60 分钟不再堆「分」，改用 h / m / d 单个字母。
+     *
+     * 卡片宽度只有一两百 dp，`1 小时 30 分` 这种写法会把站点名挤掉，
+     * 所以卡面统一走这套短单位：
+     * - 45 分钟 → `45m`
+     * - 1 小时 → `1h`，1 小时 30 分 → `1h30m`
+     * - 1 天 → `1d`，2 天 6 小时 → `2d6h`（到天以后不再带分钟）
+     *
+     * @param minutes 分钟数，负数按 0 处理
+     * @return 例如「45m」「1h」「1h30m」「2d」「2d6h」
+     */
+    fun compact(minutes: Int): String {
+        val total = minutes.coerceAtLeast(0)
+        if (total < 60) return "${total}m"
+        val days = total / (24 * 60)
+        if (days > 0) {
+            val hours = total % (24 * 60) / 60
+            return if (hours == 0) "${days}d" else "${days}d${hours}h"
+        }
+        val hours = total / 60
+        val rest = total % 60
+        return if (rest == 0) "${hours}h" else "${hours}h${rest}m"
+    }
+
+    /**
      * 距离文案。
      *
      * @param meters 距离（米），小于等于 0 时返回「—」

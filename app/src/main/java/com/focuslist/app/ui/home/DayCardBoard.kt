@@ -62,11 +62,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -74,9 +77,19 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
@@ -97,7 +110,11 @@ import com.focuslist.app.util.CardBoard
 import com.focuslist.app.util.CardBox
 import com.focuslist.app.util.CardShape
 import com.focuslist.app.util.DateUtils
+import com.focuslist.app.util.Money
+import com.focuslist.app.util.PlanCategory
 import com.focuslist.app.util.PlanSchedule
+import com.focuslist.app.util.TravelFormat
+import com.focuslist.app.util.TravelMode
 import com.focuslist.app.util.TripPhase
 import com.focuslist.app.util.tripCursor
 import com.focuslist.app.util.tripProgress
@@ -107,9 +124,12 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * 卡片挪位的弹簧：临界阻尼（dampingRatio = 1）。
@@ -1174,10 +1194,24 @@ private fun PlanFace(
             0
         }
         val remain = goalSec - todaySec
+        // 理财计划的目标是钱不是时间：卡片主数值、目标行都换成金额，
+        // 否则一张"记账"卡片顶着 00:00 和一个开始计时按钮，怎么读都不对
+        val financeCents = plan.dailyGoalCents.takeIf {
+            PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE && it != 0L
+        }
         val remainText = if (remain >= 0) "剩 ${clock(remain)}" else "超 ${clock(-remain)}"
-        val elapsedText = clock(todaySec)
-        val goalText = clock(goalSec)
+        val elapsedText = financeCents?.let { Money.format(it) } ?: clock(todaySec)
+        val goalText = if (financeCents != null) {
+            // 单日的一笔就写「支出 ¥200」；老的范围型理财计划仍按「每日」读更准确
+            val scope = if (plan.startDate == plan.endDate) "" else "每日"
+            scope + (if (financeCents < 0) "支出 " else "收入 ") +
+                Money.format(kotlin.math.abs(financeCents)).removePrefix("+")
+        } else {
+            "目标 ${clock(goalSec)} · $remainText"
+        }
         val accent = parseThemeColor(plan.colorHex)
+        // 理财卡不显示完成率：金额目标没有「今天完成了百分之多少」这回事
+        val percentLabel = if (financeCents != null) "" else "$percent%"
 
         // 信息层级只看「占几格」，绝不用 dp 阈值：系统把「显示大小」调大后
         // density 变大、一格换算出的 dp 变小，那些 w >= 96.dp 之类的开关会
@@ -1340,14 +1374,14 @@ private fun PlanFace(
                             )
                             Spacer(modifier = Modifier.weight(1f))
                             Text(
-                                text = "$percent%",
+                                text = percentLabel,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                                 fontSize = minorSize,
                                 maxLines = 1
                             )
                         }
                         Text(
-                            text = "目标 $goalText · $remainText",
+                            text = goalText,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
                             fontSize = minorSize,
                             maxLines = 1,
@@ -1355,7 +1389,7 @@ private fun PlanFace(
                         )
                         ProgressBar(percent = percent, color = accent)
                     }
-                    if (!manageMode) {
+                    if (!manageMode && financeCents == null) {
                         Spacer(modifier = Modifier.width(10.dp))
                         TimerBar(
                             running = data.running,
@@ -1465,7 +1499,8 @@ private fun PlanFace(
                         overflow = TextOverflow.Ellipsis
                     )
                     // 1×1：按钮直接并进这一行右侧，省掉底部一整行，内容才不会挤在一起
-                    if (dense) {
+                    // 理财卡没有"计时"这回事，按钮整个不出
+                    if (dense && financeCents == null) {
                         Spacer(modifier = Modifier.weight(1f))
                         TimerCircleButton(
                             running = data.running,
@@ -1476,7 +1511,7 @@ private fun PlanFace(
                     } else if (!narrow) {
                         Spacer(modifier = Modifier.weight(1f))
                         Text(
-                            text = "$percent%",
+                            text = percentLabel,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                             fontSize = minorSize,
                             maxLines = 1
@@ -1487,7 +1522,7 @@ private fun PlanFace(
                 if (!dense) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "目标 $goalText · $remainText",
+                            text = goalText,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
                             fontSize = minorSize,
                             maxLines = 1,
@@ -1497,7 +1532,7 @@ private fun PlanFace(
                         if (narrow) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "$percent%",
+                                text = percentLabel,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                                 fontSize = minorSize,
                                 maxLines = 1
@@ -1539,7 +1574,7 @@ private fun PlanFace(
                 }
 
                 // ── 底部计时状态栏（1×1 的按钮已并入数值行，这里不再重复） ──
-                if (!manageMode && !dense) {
+                if (!manageMode && !dense && financeCents == null) {
                     TimerBar(
                         running = data.running,
                         todaySec = todaySec,
@@ -1556,7 +1591,7 @@ private fun PlanFace(
                         modifier = Modifier.fillMaxWidth(),
                         onToggleTimer = onToggleTimer
                     )
-                } else if (!dense) {
+                } else if (!dense && financeCents == null) {
                     // 管理态隐藏了计时按钮，这里补上同样高度的占位，
                     // 让标题/数值/进度条留在原位，不会因为底部少了一块而被「挤走」
                     Spacer(
@@ -1922,8 +1957,10 @@ private fun TripBoardCard(
                         if (stops.isNotEmpty() && wideShortCard) {
                             HorizontalTripProgress(
                                 stops = stops,
+                                legs = legs,
                                 progress = progress,
                                 phase = cursor?.phase,
+                                color = base,
                                 maxWidth = w - 16.dp
                             )
                         }
@@ -1997,129 +2034,27 @@ private fun TripBoardCard(
                                     .fillMaxWidth()
                                     .weight(1f)
                             ) {
-                                // 每行固定 17dp + 3dp 间距，行数用同一个节拍反推，画出来的高度刚好等于可用高度，不会多出一行被裁掉
-                                val rows = ((maxHeight.value + 3f) / 20f).toInt()
-                                if (rows >= 1) {
-                                    // 行数够多时留最后一行给「还有 N 站…」
-                                    val showHint = stops.size > rows && rows >= 2
-                                    val shown = if (showHint) rows - 1 else minOf(rows, stops.size)
-                                    val lines = shown + if (showHint) 1 else 0
-                                    // 站点少、卡很高时把多出来的空白摊进行距（大卡最多 26dp、小卡 12dp），
-                                    // 不然 1×3 这种细高卡或 4×4 大卡会只剩顶上一小块有内容
-                                    val gapDp = ((maxHeight.value - lines * 17f) / (lines - 1).coerceAtLeast(1))
-                                        .coerceIn(3f, if (maxHeight >= 240.dp) 26f else 12f)
-                                    Box(modifier = Modifier.fillMaxSize()) {
-                                        // 左侧竖着的行程进度：一条时间轴 + 每个地点一枚小圆点，
-                                        // 按「第一站开始时间 + 每站停留 + 行驶」逐站推进，
-                                        // 行驶途中白色实心段会停在两站之间，替代原来的 1/2/3 序号
-                                        Box(
-                                            modifier = Modifier
-                                                .matchParentSize()
-                                                .drawBehind {
-                                                    if (shown < 1) return@drawBehind
-                                                    val pitch = 17.dp.toPx() + gapDp.dp.toPx()
-                                                    val firstY = 8.5.dp.toPx()
-                                                    val lastY = firstY + (shown - 1) * pitch
-                                                    val x = 5.dp.toPx()
-                                                    val stroke = 2.dp.toPx()
-                                                    // 站点被截断时把比例折算进可见的这几行，线不会一下填满
-                                                    val frac = progress?.let {
-                                                        if (stops.size > shown) {
-                                                            (it * (stops.size - 1) / (shown - 1).toFloat())
-                                                                .coerceIn(0f, 1f)
-                                                        } else {
-                                                            it
-                                                        }
-                                                    }
-                                                    drawLine(
-                                                        color = Color(0xFF1C1C1E).copy(alpha = 0.16f),
-                                                        start = Offset(x, firstY),
-                                                        end = Offset(x, lastY),
-                                                        strokeWidth = stroke,
-                                                        cap = StrokeCap.Round
-                                                    )
-                                                    if (frac != null && shown > 1) {
-                                                        drawLine(
-                                                            color = base.copy(alpha = 0.85f),
-                                                            start = Offset(x, firstY),
-                                                            end = Offset(x, firstY + (lastY - firstY) * frac),
-                                                            strokeWidth = stroke,
-                                                            cap = StrokeCap.Round
-                                                        )
-                                                    }
-                                                    repeat(shown) { i ->
-                                                        val cy = firstY + i * pitch
-                                                        // 节点是否「已到达」按整条行程的总站数折算，
-                                                        // 这样站点没显示全（末尾有「还有 N 站…」）时位置也准
-                                                        val reached = progress != null &&
-                                                            i.toFloat() / (stops.size - 1).coerceAtLeast(1) <= progress
-                                                        drawCircle(
-                                                            color = if (reached) base
-                                                            else Color(0xFF1C1C1E).copy(alpha = 0.28f),
-                                                            radius = 2.5.dp.toPx(),
-                                                            center = Offset(x, cy)
-                                                        )
-                                                    }
-                                                    // 当前位置：停留时给该站套一圈光晕，行驶时在两站之间画一个行进点
-                                                    if (frac != null && cursor != null) {
-                                                        val cy = firstY + (lastY - firstY) * frac
-                                                        when (cursor.phase) {
-                                                            TripPhase.STAYING, TripPhase.FINISHED -> drawCircle(
-                                                                color = base.copy(alpha = 0.24f),
-                                                                radius = 5.5.dp.toPx(),
-                                                                center = Offset(x, cy)
-                                                            )
-
-                                                            TripPhase.MOVING -> drawCircle(
-                                                                color = Color(0xFF1C1C1E),
-                                                                radius = 3.dp.toPx(),
-                                                                center = Offset(x, cy)
-                                                            )
-
-                                                            TripPhase.NOT_STARTED -> Unit
-                                                        }
-                                                    }
-                                                }
-                                        )
-                                        Column(
-                                            modifier = Modifier.fillMaxSize(),
-                                            verticalArrangement = Arrangement.spacedBy(gapDp.dp)
-                                        ) {
-                                            stops.take(shown).forEach { stop ->
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.fillMaxWidth().height(17.dp)
-                                                ) {
-                                                    Text(
-                                                        text = stop.name,
-                                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
-                                                        fontSize = 9.5.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f).padding(start = 14.dp)
-                                                    )
-                                                    // 窄卡（1 列）里名称和分钟会挤在一起，只留名称
-                                                    if (stop.stayMinutes > 0 && w >= 118.dp) {
-                                                        Text(
-                                                            text = "${stop.stayMinutes}分",
-                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                                                            fontSize = 8.sp
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            if (showHint) {
-                                                Text(
-                                                    text = "还有 ${stops.size - shown} 站…",
-                                                    modifier = Modifier.height(17.dp)
-                                                        .padding(start = 14.dp),
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                                                    fontSize = 8.sp,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        }
-                                    }
+                                // 宽度够就走蛇形路线：站点一行摆不下时弯一下折到下一行，
+                                // 路线本身把卡面中间那一大片空白填满
+                                if (maxWidth >= 150.dp && stops.size >= 2 && maxHeight >= 44.dp) {
+                                    SnakeTripRoute(
+                                        stops = stops,
+                                        legs = legs,
+                                        progress = progress,
+                                        phase = cursor?.phase,
+                                        color = base,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    VerticalTripTimeline(
+                                        stops = stops,
+                                        legs = legs,
+                                        progress = progress,
+                                        phase = cursor?.phase,
+                                        color = base,
+                                        showMeta = w >= 118.dp,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
                             }
                         }
@@ -2146,48 +2081,869 @@ private fun TripBoardCard(
 }
 
 /**
- * 横向行程进度：一行站点 + 一条把各站串起来的进程线。
+ * 竖卡的直排站点列表：左边一条时间轴，右边站名 + 路程 / 停留。
  *
- * 每站等宽居中，节点画在每一格的中心正下方，线从首站连到末站，
- * 白色实心部分表示「按行程时间已经走过」的比例。
- * 宽度不够时保留前 N-1 站，最后一格写「还有 N 站」，不硬挤成一团。
+ * 只有 1 列宽的窄卡走这里；卡面宽到一行能摆两站时交给 [SnakeTripRoute]，
+ * 让路线自己把中间那块空白填满。
  *
  * @param stops 站点
+ * @param legs 站间交通，第 i 段连接第 i 站与第 i+1 站
+ * @param progress 时间进度 0–1；null 表示没设行程时间，只画底轨
+ * @param phase 当前阶段（停留 / 行驶），用来画当前位置
+ * @param color 行程主题色：时间轴与已到达的节点用它
+ * @param showMeta 卡够宽时才在站名右侧带「路程胶囊 + 停留时长」
+ */
+@Composable
+private fun VerticalTripTimeline(
+    stops: List<TripStopEntity>,
+    legs: List<TripLegEntity>,
+    progress: Float?,
+    phase: TripPhase?,
+    color: Color,
+    showMeta: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    BoxWithConstraints(modifier = modifier) {
+        // 每行固定 17dp + 3dp 间距，行数用同一个节拍反推，画出来的高度刚好等于可用高度，不会多出一行被裁掉
+        val rows = ((maxHeight.value + 3f) / 20f).toInt()
+        if (rows >= 1) {
+            // 行数够多时留最后一行给「还有 N 站…」
+            val showHint = stops.size > rows && rows >= 2
+            val shown = if (showHint) rows - 1 else minOf(rows, stops.size)
+            val lines = shown + if (showHint) 1 else 0
+            // 站点少、卡很高时把多出来的空白摊进行距（大卡最多 26dp、小卡 12dp），
+            // 不然 1×3 这种细高卡或 4×4 大卡会只剩顶上一小块有内容
+            val gapDp = ((maxHeight.value - lines * 17f) / (lines - 1).coerceAtLeast(1))
+                .coerceIn(3f, if (maxHeight >= 240.dp) 26f else 12f)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // 左侧竖着的行程进度：一条时间轴 + 每个地点一枚小圆点，
+                // 按「第一站开始时间 + 每站停留 + 行驶」逐站推进，
+                // 行驶途中实心段会停在两站之间，替代原来的 1/2/3 序号
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .drawBehind {
+                            if (shown < 1) return@drawBehind
+                            val pitch = 17.dp.toPx() + gapDp.dp.toPx()
+                            val firstY = 8.5.dp.toPx()
+                            val lastY = firstY + (shown - 1) * pitch
+                            val x = 5.dp.toPx()
+                            val stroke = 2.dp.toPx()
+                            // 站点被截断时把比例折算进可见的这几行，线不会一下填满
+                            val frac = progress?.let {
+                                if (stops.size > shown) {
+                                    (it * (stops.size - 1) / (shown - 1).toFloat())
+                                        .coerceIn(0f, 1f)
+                                } else {
+                                    it
+                                }
+                            }
+                            drawLine(
+                                color = onSurface.copy(alpha = 0.16f),
+                                start = Offset(x, firstY),
+                                end = Offset(x, lastY),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round
+                            )
+                            if (frac != null && shown > 1) {
+                                drawLine(
+                                    color = color.copy(alpha = 0.85f),
+                                    start = Offset(x, firstY),
+                                    end = Offset(x, firstY + (lastY - firstY) * frac),
+                                    strokeWidth = stroke,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            repeat(shown) { i ->
+                                val cy = firstY + i * pitch
+                                // 节点是否「已到达」按整条行程的总站数折算，
+                                // 这样站点没显示全（末尾有「还有 N 站…」）时位置也准
+                                val reached = progress != null &&
+                                    i.toFloat() / (stops.size - 1).coerceAtLeast(1) <= progress
+                                drawCircle(
+                                    color = if (reached) color else onSurface.copy(alpha = 0.28f),
+                                    radius = 2.5.dp.toPx(),
+                                    center = Offset(x, cy)
+                                )
+                            }
+                            // 当前位置：停留时给该站套一圈光晕，行驶时在两站之间画一个行进点
+                            if (frac != null && phase != null) {
+                                val cy = firstY + (lastY - firstY) * frac
+                                when (phase) {
+                                    TripPhase.STAYING, TripPhase.FINISHED -> drawCircle(
+                                        color = color.copy(alpha = 0.24f),
+                                        radius = 5.5.dp.toPx(),
+                                        center = Offset(x, cy)
+                                    )
+
+                                    TripPhase.MOVING -> drawCircle(
+                                        color = onSurface,
+                                        radius = 3.dp.toPx(),
+                                        center = Offset(x, cy)
+                                    )
+
+                                    TripPhase.NOT_STARTED -> Unit
+                                }
+                            }
+                        }
+                )
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(gapDp.dp)
+                ) {
+                    stops.take(shown).forEachIndexed { index, stop ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().height(17.dp)
+                        ) {
+                            Text(
+                                text = stop.name,
+                                color = onSurface.copy(alpha = 0.92f),
+                                fontSize = 9.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(start = 14.dp)
+                            )
+                            // 从上一站过来的路程时长：竖卡的连接线在最左边、放不下字，
+                            // 就把这段信息挂在「到达站」这一行，做成行程色小胶囊，
+                            // 和右侧灰色的「停留」一眼分开（7.5sp 的 emoji 会糊成一团，索性只留数字）
+                            val leg = legs.getOrNull(index - 1)
+                            val legMinutes = if (index > 0) leg?.durationMinutes ?: 0 else 0
+                            if (legMinutes > 0 && showMeta) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(color.copy(alpha = 0.15f))
+                                        .padding(horizontal = 4.dp)
+                                ) {
+                                    Text(
+                                        text = TravelFormat.compact(legMinutes),
+                                        color = color,
+                                        fontSize = 7.sp,
+                                        lineHeight = 9.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            // 窄卡（1 列）里名称和分钟会挤在一起，只留名称
+                            if (stop.stayMinutes > 0 && showMeta) {
+                                Text(
+                                    // 超过 1 小时不再写成「90分」，卡面统一用 h/m/d 短单位
+                                    text = TravelFormat.compact(stop.stayMinutes),
+                                    color = onSurface.copy(alpha = 0.56f),
+                                    fontSize = 8.sp
+                                )
+                            }
+                        }
+                    }
+                    if (showHint) {
+                        Text(
+                            text = "还有 ${stops.size - shown} 站…",
+                            modifier = Modifier.height(17.dp)
+                                .padding(start = 14.dp),
+                            color = onSurface.copy(alpha = 0.56f),
+                            fontSize = 8.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 蛇形行程路线：一行两站、行尾折返，用路线本身把竖卡中间那片空白填满。
+ *
+ * 走向就是站点顺序：第 1 行从左到右，到右边缘拐个弯往下，第 2 行再从右往左，依次折返。
+ * 两站之间的线就是**路程**：线上挖一个缺口，缺口里写「交通方式图标 + 路程时长」；
+ * 折返那一段的时长写在竖线内侧——那条带子夹在「上一行的线」和「下一行的站名」之间，天然空着。
+ * 站名与停留时长一律压在线的上方，所以线上的字和站名永远不抢同一块地方。
+ *
+ * @param stops 站点，按行程顺序排列
+ * @param legs 站间交通，第 i 段连接第 i 站与第 i+1 站
+ * @param progress 时间进度 0–1；null 表示没设行程时间，只画底轨
+ * @param phase 当前阶段（停留 / 行驶 / 结束），用来画当前位置
+ * @param color 行程主题色：路线、已到达的站点与已走过的标签都用它
+ */
+@Composable
+private fun SnakeTripRoute(
+    stops: List<TripStopEntity>,
+    legs: List<TripLegEntity>,
+    progress: Float?,
+    phase: TripPhase?,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val trackColor = color.copy(alpha = 0.22f)
+    val fillColor = color.copy(alpha = 0.92f)
+    val dotColor = onSurface.copy(alpha = 0.26f)
+    val labelColor = onSurface.copy(alpha = 0.80f)
+    val metaColor = onSurface.copy(alpha = 0.52f)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+
+    BoxWithConstraints(modifier = modifier) {
+        val wPx = with(density) { maxWidth.toPx() }
+        val hPx = with(density) { maxHeight.toPx() }
+        val plan = remember(stops, legs, wPx, hPx, onSurface) {
+            buildSnakeRoute(
+                stops = stops,
+                legs = legs,
+                wPx = wPx,
+                hPx = hPx,
+                density = density.density,
+                nameColor = onSurface.copy(alpha = 0.90f),
+                metaColor = metaColor,
+                labelColor = labelColor,
+                measurer = measurer
+            )
+        }
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            if (plan.pieces.isEmpty()) return@Canvas
+            val stroke = 2.dp.toPx()
+            val fillLength = progress?.let { it.coerceIn(0f, 1f) * plan.totalLength }
+            // 先铺整条底轨，再把「已经走过」的那一段用行程色压上去
+            plan.pieces.forEach { paintRoutePiece(it, trackColor, Float.MAX_VALUE, stroke) }
+            if (fillLength != null) {
+                plan.pieces.forEach { paintRoutePiece(it, fillColor, fillLength, stroke) }
+            }
+            // 线上的路程标签：走过的用行程色，没走到的用灰字
+            plan.legLabels.forEach { label ->
+                val passed = fillLength != null && label.distance <= fillLength
+                drawText(
+                    textLayoutResult = label.layout,
+                    color = if (passed) color else labelColor,
+                    topLeft = label.topLeft
+                )
+            }
+            plan.nodes.forEach { node ->
+                val reached = fillLength != null && node.distance <= fillLength
+                drawCircle(
+                    color = if (reached) color else dotColor,
+                    radius = plan.dotRadius,
+                    center = node.center
+                )
+                drawText(
+                    textLayoutResult = node.name,
+                    color = onSurface.copy(alpha = if (reached) 0.94f else 0.76f),
+                    topLeft = node.nameTopLeft
+                )
+                node.meta?.let {
+                    drawText(textLayoutResult = it, color = metaColor, topLeft = node.metaTopLeft)
+                }
+            }
+            // 当前位置：停留时套一圈光晕，行驶时在路线上画一个行进点
+            if (fillLength != null && phase != null) {
+                val at = plan.pointAt(fillLength)
+                when (phase) {
+                    TripPhase.STAYING, TripPhase.FINISHED -> drawCircle(
+                        color = color.copy(alpha = 0.22f),
+                        radius = 5.5.dp.toPx(),
+                        center = at
+                    )
+
+                    TripPhase.MOVING -> drawCircle(
+                        color = onSurface,
+                        radius = 3.dp.toPx(),
+                        center = at
+                    )
+
+                    TripPhase.NOT_STARTED -> Unit
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 蛇形路线的一段：直线（[center] 为 null）或圆弧。
+ *
+ * [startAngle] / [sweep] 用角度制，圆弧上的点 = 圆心 + 半径 × (cos θ, sin θ)。
+ * 折返处因此是一段**真正的圆**（半径给够时就是半个圆环），不是拼出来的折线，
+ * 直线与圆弧在切点相接、切线连续，看起来才顺。
+ * [from] 是这一段在整条路线上的起点距离。
+ */
+private class SnakePiece(
+    val start: Offset,
+    val end: Offset,
+    val center: Offset?,
+    val startAngle: Float,
+    val sweep: Float,
+    val from: Float
+) {
+    val radius: Float = if (center == null) 0f else (start - center).getDistance()
+
+    val length: Float = if (center == null) {
+        (end - start).getDistance()
+    } else {
+        abs(sweep) * (PI.toFloat() / 180f) * radius
+    }
+
+    /** 走过 [fraction] 之后落在哪；圆弧按角度插值，行进点不会离开弧线 */
+    fun pointAt(fraction: Float): Offset {
+        val f = fraction.coerceIn(0f, 1f)
+        val c = center
+        if (c == null) return start + (end - start) * f
+        val angle = (startAngle + sweep * f) * (PI.toFloat() / 180f)
+        return c + Offset(cos(angle) * radius, sin(angle) * radius)
+    }
+}
+
+/** 蛇形路线上的一个站点：圆点位置 + 已经摆好位置的「名字 / 停留」文字 */
+private class SnakeNode(
+    val center: Offset,
+    val name: TextLayoutResult,
+    val meta: TextLayoutResult?,
+    val nameTopLeft: Offset,
+    val metaTopLeft: Offset,
+    val distance: Float
+)
+
+/** 线上的一段路程标签（交通方式图标 + 时长），[distance] 是它在整条路线上的位置 */
+private class SnakeLegLabel(
+    val layout: TextLayoutResult,
+    val topLeft: Offset,
+    val distance: Float
+)
+
+/** [buildSnakeRoute] 排好的整条路线；绘制阶段只读它，不再做布局计算 */
+private class SnakeRoutePlan(
+    val pieces: List<SnakePiece>,
+    val nodes: List<SnakeNode>,
+    val legLabels: List<SnakeLegLabel>,
+    val totalLength: Float,
+    val dotRadius: Float
+) {
+    /** 沿路线走过 [length] 之后落到的点，用来画当前位置 */
+    fun pointAt(length: Float): Offset {
+        if (pieces.isEmpty()) return Offset.Zero
+        val target = length.coerceIn(0f, totalLength)
+        pieces.forEach { piece ->
+            if (target <= piece.from + piece.length) {
+                val f = if (piece.length <= 0f) 1f else (target - piece.from) / piece.length
+                return piece.pointAt(f)
+            }
+        }
+        return pieces.last().end
+    }
+}
+
+/**
+ * 把站点排成蛇形路线，并算好每段线、每个站点文字、每段路程标签的位置。
+ *
+ * **每行放几站不是写死的**：一行两站是最经典的大 S，但站点一多行数就上去了，
+ * 行距被压扁之后折返半径也跟着变小、圆弧就不好看了。所以卡够宽、站点又多的时候
+ * 自动改成一行 3~4 站（每行站数只影响排列，走向仍是逐站前进），
+ * 行数压下来、行距变大，折返处才画得出大半径的圆弧。
+ * 站名一律压在线的上方，线下面到下一行站名之间空出来的带子放折返段的时长。
+ */
+private fun buildSnakeRoute(
+    stops: List<TripStopEntity>,
+    legs: List<TripLegEntity>,
+    wPx: Float,
+    hPx: Float,
+    density: Float,
+    nameColor: Color,
+    metaColor: Color,
+    labelColor: Color,
+    measurer: TextMeasurer
+): SnakeRoutePlan {
+    fun dp(value: Float) = value * density
+
+    val dotR = dp(3f)
+    val edge = dotR + dp(2.5f)
+    val pad = dp(3.5f)
+
+    // 站点像文本换行一样排：一行能摆几站由宽度决定（一站约 40dp，字会跟着缩），
+    // 一行摆满就弯一下折到下一行接着摆，下一行反向走 —— 不是「每行头尾各一个站点」。
+    // 一行最多 4 站：5 站塞进 2×2 时每段只有 40dp 出头，站名、停留、路程图标全挤在一起，
+    // 少放一站、多分一行，反而每个字都读得清
+    val fitPerRow = (wPx / dp(40f)).toInt().coerceIn(2, 4)
+    val rowsFitted = ceil(stops.size / fitPerRow.toFloat()).toInt().coerceAtLeast(1)
+    // 一行就摆得下时还要看卡是什么形状：**近方的卡**（2×2）铺一行会上下空掉一大片，
+    // 分成两行才把卡面用满；**宽扁卡**（3×2 / 4×2）本来就是一整条横线好看，
+    // 硬拆两行反而每行只剩一两个点、中间空空荡荡
+    val aspect = wPx / hPx.coerceAtLeast(1f)
+    val rows = if (rowsFitted == 1 && stops.size >= 3 && aspect < 2.2f) 2 else rowsFitted
+    // 行数定下来之后把站点**均分**到各行（6 站 2 行 → 3 + 3，不是 5 + 1）
+    val baseCount = stops.size / rows
+    val extra = stops.size % rows
+    val rowCounts = IntArray(rows) { baseCount + if (it < extra) 1 else 0 }
+    val rowH = hPx / rows
+
+    // 字号两头都要让：行越高字越大（大卡上 9sp 看不清），但**站与站越挤字就得越小**，
+    // 否则一行 4~5 站时名字必然压到隔壁。两个上限取小的那个
+    val spByHeight = when {
+        rowH >= dp(52f) -> 12f
+        rowH >= dp(38f) -> 11f
+        rowH >= dp(30f) -> 10f
+        else -> 9f
+    }
+    val perStopW = if (rowCounts.max() <= 1) wPx else (wPx - 2f * edge) / (rowCounts.max() - 1)
+    val spByWidth = when {
+        perStopW >= dp(92f) -> 12f
+        perStopW >= dp(66f) -> 11f
+        perStopW >= dp(50f) -> 10f
+        else -> 9f
+    }
+    val nameSp = minOf(spByHeight, spByWidth)
+    val nameStyle = TextStyle(
+        fontSize = nameSp.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = nameColor
+    )
+    val metaStyle = TextStyle(
+        fontSize = (nameSp * 0.78f).sp,
+        fontWeight = FontWeight.Medium,
+        color = metaColor
+    )
+    val legStyle = TextStyle(
+        // 压在线上的一枚标签要占掉一段线，字太大整段线就只剩标签了，比站名小一档刚好
+        fontSize = (nameSp * 0.82f).sp,
+        fontWeight = FontWeight.SemiBold,
+        color = labelColor
+    )
+
+    // 站名先按原样量一遍：短名字（2~3 字）一律不截断，只有真的比邻居的间距还宽时才省略，
+    // 否则小卡上「广州」会被无缘无故截成「广…」
+    val nameFull = stops.map {
+        measurer.measure(text = AnnotatedString(it.name), style = nameStyle, maxLines = 1)
+    }
+    val widestName = (nameFull.maxOfOrNull { it.size.width } ?: 0).toFloat()
+    val minSpacing = if (rowCounts.max() <= 1) wPx else (wPx - 2f * edge) / (rowCounts.max() - 1)
+    val maxNameW = minOf(
+        widestName,
+        minOf(minSpacing * 0.72f, wPx / 2f - dp(24f)).coerceAtLeast(dp(24f))
+    ).toInt()
+    val nameLayouts = nameFull.mapIndexed { index, full ->
+        if (full.size.width <= maxNameW) {
+            full
+        } else {
+            measurer.measure(
+                text = AnnotatedString(stops[index].name),
+                style = nameStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                constraints = Constraints(maxWidth = maxNameW)
+            )
+        }
+    }
+    // 行距被站点数量压到 34dp 以下时（2×2 塞进十几个站就是这样），
+    // 「站名 + 停留」挤成一片、谁也读不出来 —— 这时候先舍停留，只留站名，
+    // 信息少一半但每个字都分得清；卡够高就照常显示
+    val denseRows = rowH < dp(34f)
+    val metaLayouts = stops.map {
+        if (!denseRows && it.stayMinutes > 0) {
+            measurer.measure(
+                text = AnnotatedString(TravelFormat.compact(it.stayMinutes)),
+                style = metaStyle
+            )
+        } else {
+            null
+        }
+    }
+    // 每段路上写什么：交通方式图标 + 路程时长；图标单独放大一档，
+    // 不然 9~10sp 的 emoji 在小卡上就是一块认不出的色斑；没填时长就只留图标
+    val legLayouts = (0 until (stops.size - 1).coerceAtLeast(0)).map { index ->
+        val leg = legs.getOrNull(index)
+        val emoji = TravelMode.of(leg?.mode).emoji
+        val minutes = leg?.durationMinutes ?: 0
+        val label = buildAnnotatedString {
+            withStyle(SpanStyle(fontSize = (nameSp * 0.95f).sp)) { append(emoji) }
+            if (minutes > 0) {
+                append(" ")
+                withStyle(SpanStyle(fontSize = (nameSp * 0.86f).sp)) {
+                    append(TravelFormat.compact(minutes))
+                }
+            }
+        }
+        measurer.measure(text = label, style = legStyle)
+    }
+
+    // 站名那一行的高度：所有站名都压在线的上方，线下面到下一行站名之间就空出一条带子，
+    // 折返那段的「交通方式 + 时长」正好放在这条带子里
+    val bandH = nameLayouts.maxOf { it.size.height }
+    val legH = (legLayouts.maxOfOrNull { it.size.height } ?: 0).toFloat()
+    // 一条线挂在最上面（站名贴住站点区顶部），最后一条挂到最下面，中间各行均分。
+    // [topExtra] 是给「压在线上」的路程标签让出的半个字高（站名要再往上抬一点），
+    // [bottomReserve] 是底部留给最后一行路程的字高 —— 后两者都只在真的要写标签时才留：
+    // 站点一多（2×2 塞十几站）行距本来就挤，再白留一条字高，最后一行就被推到卡片圆角外面
+    fun lineY(row: Int, topExtra: Float, bottomReserve: Float): Float {
+        // 只有一行时不往 62% 压：站名在上、路程在下，线放正中上下才对称
+        if (rows <= 1) return hPx * 0.5f
+        val first = bandH + pad * 2f + topExtra
+        val lastRaw = hPx - pad * 2f - bottomReserve
+        val last = if (lastRaw > first) lastRaw else hPx - pad * 2f
+        return first + (last - first) * row / (rows - 1)
+    }
+
+    val stopRow = IntArray(stops.size)
+    val stopCol = IntArray(stops.size)
+    var walk = 0
+    for (row in 0 until rows) {
+        for (col in 0 until rowCounts[row]) {
+            stopRow[walk] = row
+            stopCol[walk] = col
+            walk++
+        }
+    }
+
+    fun visualCol(index: Int): Int {
+        val row = stopRow[index]
+        return if (row % 2 == 0) stopCol[index] else rowCounts[row] - 1 - stopCol[index]
+    }
+
+    // 先按「上下都不留字高」量一遍，看看行距到底够不够把路程写在线上：
+    // 够才把站名抬起来、底部留出半行字高；不够就整条路线铺满（宁可不要路程标签，
+    // 也不能把站名顶到上一行的线上、或把末行顶出卡外）
+    val lineYsBare = FloatArray(rows) { lineY(it, 0f, 0f) }
+    val minGapBare =
+        if (rows <= 1) 0f else (1 until rows).minOf { abs(lineYsBare[it] - lineYsBare[it - 1]) }
+    val legRoom = if (rows <= 1) hPx else minGapBare
+    // 标签压在线上、上下各占半个字高：站名要再抬 pad + 半字高，下一行站名同理
+    val showLegLabels = legH > 0f && legRoom >= bandH + pad * 2f + legH + dp(2f)
+    val nameLift = if (showLegLabels) legH / 2f else 0f
+    val lineYs = FloatArray(rows) { lineY(it, nameLift, nameLift) }
+    val minGap = if (rows <= 1) 0f else (1 until rows).minOf { abs(lineYs[it] - lineYs[it - 1]) }
+    // 折返半径：不超过半个行距（超过两行就压到一起了），也不超过半个 arc 的观感上限。
+    // 半径小到极限时竖直段会一路伸到下一行站名的正上方、弧从名字中间穿过去，
+    // 所以行距挤的时候直接取半个行距，两段弧拼成一个小半圆、没有竖直段
+    val turnR = if (rows <= 1) {
+        0f
+    } else {
+        minOf(minGap * 0.5f, maxOf(wPx * 0.055f, dp(8f)), dp(17f))
+    }
+
+    // 每行按该行站数等分。**整行**只要有一端要折返，就把那一端统一让出 turnR，
+    // 让圆弧正好从站点上弯出去：站点既落在切点上，又不会被圆弧挤得跟邻站贴脸
+    // （逐站各让各的会让末两站的间距塌掉）
+    val rowFirst = IntArray(rows) { -1 }
+    val rowLast = IntArray(rows) { -1 }
+    for (i in stops.indices) {
+        val r = stopRow[i]
+        if (rowFirst[r] < 0) rowFirst[r] = i
+        rowLast[r] = i
+    }
+    // left / right 是**视觉**方向，而 rowFirst / rowLast 是按站点顺序排的：奇数行整行反向，
+    // 两者正好对调。收缩必须认视觉那一端 —— 否则第 2、4 行（反向行）的右端会拿错站，
+    // 折返弧从 w-edge-turnR 起弯、水平线却从 w-edge 开始，右边就多出一小截线头
+    fun leftEnd(row: Int): Int = if (row % 2 == 0) rowFirst[row] else rowLast[row]
+    fun rightEnd(row: Int): Int = if (row % 2 == 0) rowLast[row] else rowFirst[row]
+    val positions = List(stops.size) { index ->
+        val row = stopRow[index]
+        val count = rowCounts[row]
+        val col = visualCol(index)
+        val left = edge + if (leftEnd(row) > 0) turnR else 0f
+        val right = wPx - edge - if (rightEnd(row) < stops.size - 1) turnR else 0f
+        val x = if (count <= 1) (left + right) / 2f else left + (right - left) * col / (count - 1)
+        Offset(x, lineYs[row])
+    }
+
+    // 站名默认居中压在点的正上方；**参与折返的那一端要朝卡内收**（贴到圆点旁边），
+    // 否则名字的半个身子正好压在折返弧的竖直段上。收进来之后与前站的间距就是
+    // 「站距 − 名字宽」，一行 4 站时还留得出几 dp，够用了
+    fun labelStartX(index: Int, centerX: Float, totalW: Float): Float {
+        val row = stopRow[index]
+        val col = visualCol(index)
+        val turnLeft = col == 0 && leftEnd(row) > 0
+        val turnRight = col == rowCounts[row] - 1 && rightEnd(row) < stops.size - 1
+        val raw = when {
+            turnLeft -> centerX + dotR + dp(1f)
+            turnRight -> centerX - dotR - dp(1f) - totalW
+            else -> centerX - totalW / 2f
+        }
+        val maxStart = (wPx - totalW - dp(3f)).coerceAtLeast(dp(2f))
+        return raw.coerceIn(dp(2f), maxStart)
+    }
+    // 站名占线的上方，路程标签就全放到线的下方 —— 一条带子只放一种信息，永远不会互相压。
+    // 能不能放得下，上面的 belowRoom / showLegLabels 已经算过了
+
+    val pieces = ArrayList<SnakePiece>()
+    val legLabels = ArrayList<SnakeLegLabel>()
+    val nodeDistances = FloatArray(stops.size)
+    // 站点的圆点默认落在折线的拐角上；折返那两站改落在弯的中间，
+    // 弯一大圆点就不会浮在线外面（0.25 是二次曲线中点相对拐角的偏移）
+    val dotCenters = ArrayList<Offset>(stops.size).apply { addAll(positions) }
+    var cursor = 0f
+
+    fun add(start: Offset, end: Offset) {
+        val length = (end - start).getDistance()
+        if (length <= 0.01f) return
+        pieces += SnakePiece(start, end, null, 0f, 0f, cursor)
+        cursor += length
+    }
+
+    fun addArc(start: Offset, end: Offset, center: Offset, startAngle: Float, sweep: Float) {
+        val radius = (start - center).getDistance()
+        val length = abs(sweep) * (PI.toFloat() / 180f) * radius
+        if (length <= 0.01f) return
+        pieces += SnakePiece(start, end, center, startAngle, sweep, cursor)
+        cursor += length
+    }
+
+    for (index in 0 until stops.size - 1) {
+        val sameRow = stopRow[index] == stopRow[index + 1]
+        if (sameRow) {
+            val y = positions[index].y
+            val x0 = positions[index].x
+            val x1 = positions[index + 1].x
+            // 站点已经让过折返半径了，水平段就在两个圆点之间直连（线端被圆点盖住）
+            val fromX = x0
+            val toX = x1
+            val dir = if (toX > fromX) 1f else -1f
+            val mid = (fromX + toX) / 2f
+            val layout = legLayouts.getOrNull(index)?.takeIf { showLegLabels }
+            val segStart = cursor
+            // 路程标签**直接压在这段线上**：线在中间断开、留出一个刚好容得下字的缺口，
+            // 文字嵌进缺口里垂直居中，看起来就是「●──🚄 6h──●」这种一条线串起来的样子
+            val gap = layout?.let { it.size.width / 2f + dp(2.5f) } ?: 0f
+            if (layout != null && abs(toX - fromX) > gap * 2f + dp(4f)) {
+                add(Offset(fromX, y), Offset(mid - gap * dir, y))
+                legLabels += SnakeLegLabel(
+                    layout = layout,
+                    topLeft = Offset(mid - layout.size.width / 2f, y - layout.size.height / 2f),
+                    distance = segStart + abs(mid - fromX)
+                )
+                add(Offset(mid + gap * dir, y), Offset(toX, y))
+            } else {
+                add(Offset(fromX, y), Offset(toX, y))
+            }
+        } else {
+            // 折返：从站点上直接弯出去 —— 两段四分之一圆拼成半个调头，
+            // 站点就落在两个切点上，线条从圆点平滑地起弯，不再「点在这、线在那」
+            val xEdge = positions[index].x
+            val y0 = positions[index].y
+            val y1 = positions[index + 1].y
+            // 往离得近的那一侧外缘鼓出去（行末在右就往右，行首在左就往左）
+            val outward = if (xEdge > wPx * 0.5f) 1f else -1f
+            val xOut = xEdge + outward * turnR
+            val sweep = outward * 90f
+            addArc(
+                start = Offset(xEdge, y0),
+                end = Offset(xOut, y0 + turnR),
+                center = Offset(xEdge, y0 + turnR),
+                startAngle = -90f,
+                sweep = sweep
+            )
+            // 折返这一段：竖向的「腰」同样把路程压上去 —— 竖线在中间断开、留出标签的高度，
+            // 文字横着嵌进缺口（宽出来的部分落在两行之间的空白里，不碰站名）。
+            // 竖直段短到塞不下（行距被压得很紧）才退回弧朝卡内的一侧
+            val legTop = y0 + turnR
+            val legBottom = y1 - turnR
+            val legMidY = (y0 + y1) / 2f
+            val legLayout = legLayouts.getOrNull(index)?.takeIf { showLegLabels }
+            val halfH = (legLayout?.size?.height ?: 0) / 2f + dp(1.5f)
+            val onLine = legLayout != null && legBottom - legTop > halfH * 2f + dp(3f)
+            if (onLine) {
+                add(Offset(xOut, legTop), Offset(xOut, legMidY - halfH))
+                legLabels += SnakeLegLabel(
+                    layout = legLayout!!,
+                    topLeft = Offset(
+                        // 竖线贴着卡边，标签居中会被右边缘切掉，所以夹回卡内 ——
+                        // 线从标签靠外的那一段穿过去，看着仍是「压在这段线上」
+                        (xOut - legLayout.size.width / 2f).coerceIn(
+                            dp(2f),
+                            (wPx - legLayout.size.width - dp(3f)).coerceAtLeast(dp(2f))
+                        ),
+                        legMidY - legLayout.size.height / 2f
+                    ),
+                    distance = (nodeDistances[index] + cursor) / 2f
+                )
+                add(Offset(xOut, legMidY + halfH), Offset(xOut, legBottom))
+            } else {
+                add(Offset(xOut, legTop), Offset(xOut, legBottom))
+                // 退回内侧：贴着两个圆点朝卡内的一侧写，位置取「这一行的线」到下一行站名顶部的中点
+                val nextBandTop = lineYs[stopRow[index + 1]] - pad - bandH
+                legLayout?.let { layout ->
+                    val centerY = (y0 + nextBandTop) / 2f
+                    val anchor = xEdge - outward * dp(6f)
+                    val rawLeft = if (outward > 0) anchor - layout.size.width else anchor
+                    legLabels += SnakeLegLabel(
+                        layout = layout,
+                        topLeft = Offset(
+                            rawLeft.coerceIn(
+                                dp(1f),
+                                (wPx - layout.size.width - dp(1f)).coerceAtLeast(dp(1f))
+                            ),
+                            centerY - layout.size.height / 2f
+                        ),
+                        distance = (nodeDistances[index] + cursor) / 2f
+                    )
+                }
+            }
+            // 第二段圆弧：从竖直段底端再拐回站点（和第一段对称）
+            addArc(
+                start = Offset(xOut, y1 - turnR),
+                end = Offset(xEdge, y1),
+                center = Offset(xEdge, y1 - turnR),
+                startAngle = if (outward > 0) 0f else 180f,
+                sweep = sweep
+            )
+        }
+        nodeDistances[index + 1] = cursor
+    }
+
+    val nodes = stops.mapIndexed { index, _ ->
+        val center = dotCenters[index]
+        val cx = center.x
+        val cy = center.y
+        val name = nameLayouts[index]
+        val meta = metaLayouts[index]
+        val metaH = meta?.size?.height ?: 0
+        val nodeBandH = maxOf(name.size.height, metaH)
+        // 站名一律压在线的上方：写了路程标签时再往上抬半个字高，两者各占线的一侧
+        val bandTop = cy - pad - nameLift - nodeBandH
+        val gap = if (meta != null) dp(3f) else 0f
+        val totalW = name.size.width + (meta?.let { gap + it.size.width } ?: 0f)
+        val startX = labelStartX(index, cx, totalW)
+        SnakeNode(
+            center = Offset(cx, cy),
+            name = name,
+            meta = meta,
+            nameTopLeft = Offset(startX, bandTop + (nodeBandH - name.size.height) / 2f),
+            metaTopLeft = Offset(
+                startX + name.size.width + gap,
+                bandTop + (nodeBandH - metaH) / 2f
+            ),
+            distance = nodeDistances[index]
+        )
+    }
+
+    return SnakeRoutePlan(
+        pieces = pieces,
+        nodes = nodes,
+        legLabels = legLabels,
+        totalLength = cursor,
+        dotRadius = dotR
+    )
+}
+
+/**
+ * 画蛇形路线的一段：没有 [visibleEnd] 限制就整段画；限制在某一段里就只画前面那一截，
+ * 用来把「已经走过」的部分换成行程色。圆弧按角度截断，走一半就是半个圆环。
+ */
+private fun DrawScope.paintRoutePiece(
+    piece: SnakePiece,
+    color: Color,
+    visibleEnd: Float,
+    stroke: Float
+) {
+    if (visibleEnd <= piece.from) return
+    val fraction = if (piece.length <= 0f) {
+        1f
+    } else {
+        ((visibleEnd - piece.from) / piece.length).coerceIn(0f, 1f)
+    }
+    val center = piece.center
+    if (center == null) {
+        drawLine(color, piece.start, piece.pointAt(fraction), stroke, StrokeCap.Round)
+    } else {
+        val path = Path().apply {
+            moveTo(piece.start.x, piece.start.y)
+            arcTo(
+                rect = Rect(center = center, radius = piece.radius),
+                startAngleDegrees = piece.startAngle,
+                sweepAngleDegrees = piece.sweep * fraction,
+                forceMoveTo = false
+            )
+        }
+        drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round))
+    }
+}
+
+/**
+ * 横向行程进度：一行站点 + 一条把各站串起来的进程线。
+ *
+ * 每站等宽居中，节点画在每一格的中心正下方；两站之间的那段线代表**路程**，
+ * 所以路程时长直接标在这段线上（`广州 ──6h── 三亚`），停留时长挂在地名下面。
+ * 行程色实心部分表示「按行程时间已经走过」的比例。
+ * 宽度不够时保留前 N 站，末尾一格写「还有 N 站」，不硬挤成一团。
+ *
+ * @param stops 站点
+ * @param legs 站间交通，第 i 段连接第 i 站与第 i+1 站
  * @param progress 时间进度 0–1；null 表示没设行程时间，只画底纹
  * @param phase 当前阶段（停留 / 行驶），用来画当前位置的亮点
+ * @param color 行程主题色：连接线与节点用它，卡片本身是浅色玻璃，白色会看不见
  * @param maxWidth 可用宽度（扣掉卡片左右内边距）
  */
 @Composable
 private fun HorizontalTripProgress(
     stops: List<TripStopEntity>,
+    legs: List<TripLegEntity>,
     progress: Float?,
     phase: TripPhase?,
+    color: Color,
     maxWidth: Dp,
     modifier: Modifier = Modifier
 ) {
-    // 每站至少 34dp，塞不下就退成「前几站 + 剩余站数」
-    val slots = (maxWidth / 34.dp).toInt().coerceAtLeast(2)
+    // 卡片底色是行程色的浅玻璃，文字与连线都不能再用白色（浅色主题下等于消失）
+    val labelColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+    val trackColor = color.copy(alpha = 0.26f)
+    val fillColor = color.copy(alpha = 0.90f)
+    val dotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.30f)
+    // Canvas 的绘制 lambda 不是 @Composable，主题色得先在组合期取出来
+    val movingDotColor = MaterialTheme.colorScheme.onSurface
+    // 每站至少 40dp（站点名 + 点下面那行时长），塞不下就退成「前几站 + 剩余站数」
+    val slots = (maxWidth / 40.dp).toInt().coerceAtLeast(2)
     val hasMore = stops.size > slots
     val shown = if (hasMore) (slots - 1).coerceAtLeast(1) else stops.size
     val cells = shown + if (hasMore) 1 else 0
+    // 每段的「路程时长」文案；0 表示这段没填时长，线上就不写字
+    val legLabels = remember(stops, legs, shown) {
+        (0 until (shown - 1).coerceAtLeast(0)).map { i ->
+            val minutes = legs.getOrNull(i)?.durationMinutes ?: 0
+            if (minutes > 0) TravelFormat.compact(minutes) else ""
+        }
+    }
+    val measurer = rememberTextMeasurer()
+    val labelStyle = TextStyle(
+        fontSize = 6.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = labelColor
+    )
+    val passedStyle = labelStyle.copy(color = color)
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth()) {
             stops.take(shown).forEach { stop ->
-                Text(
-                    text = stop.name,
-                    color = Color.White.copy(alpha = 0.86f),
-                    fontSize = 8.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    Text(
+                        text = stop.name,
+                        color = labelColor,
+                        fontSize = 8.sp,
+                        lineHeight = 9.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    // 停留时长挂在名字下面，和线上那段「路程时长」分开认
+                    if (stop.stayMinutes > 0) {
+                        Text(
+                            text = TravelFormat.compact(stop.stayMinutes),
+                            color = labelColor.copy(alpha = 0.55f),
+                            fontSize = 6.5.sp,
+                            lineHeight = 8.sp,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
             if (hasMore) {
                 Text(
                     text = "还有 ${stops.size - shown} 站",
-                    color = Color.White.copy(alpha = 0.62f),
+                    color = labelColor.copy(alpha = 0.62f),
                     fontSize = 7.sp,
+                    lineHeight = 9.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -2195,11 +2951,11 @@ private fun HorizontalTripProgress(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(1.dp))
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
+                .height(11.dp)
         ) {
             if (cells < 1 || shown < 1) return@Canvas
             val cellW = size.width / cells
@@ -2207,16 +2963,8 @@ private fun HorizontalTripProgress(
             val firstX = cellW * 0.5f
             val lastX = cellW * (shown - 0.5f)
             val stroke = 2.dp.toPx()
-            // 底纹：从首站连到末站
-            if (shown > 1) {
-                drawLine(
-                    color = Color.White.copy(alpha = 0.22f),
-                    start = Offset(firstX, y),
-                    end = Offset(lastX, y),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round
-                )
-            }
+            val dotR = 2.2.dp.toPx()
+            val gapPad = 2.dp.toPx()
             // 时间比例折算到可见站点的跨度上，站点被截断时也不会一下填满
             val frac = progress?.let {
                 if (stops.size > shown) {
@@ -2225,15 +2973,53 @@ private fun HorizontalTripProgress(
                     it
                 }
             }
-            if (frac != null && shown > 1) {
-                drawLine(
-                    color = Color.White.copy(alpha = 0.9f),
-                    start = Offset(firstX, y),
-                    end = Offset(firstX + (lastX - firstX) * frac, y),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round
-                )
+            val fillEnd = frac?.let { firstX + (lastX - firstX) * it }
+
+            // 一段线：先铺底轨，再把已经走过的那部分用行程色压上去；标签会把线掏空一段
+            fun piece(from: Float, to: Float) {
+                if (to <= from) return
+                drawLine(trackColor, Offset(from, y), Offset(to, y), stroke, StrokeCap.Round)
+                if (fillEnd != null && fillEnd > from) {
+                    drawLine(
+                        fillColor,
+                        Offset(from, y),
+                        Offset(minOf(fillEnd, to), y),
+                        stroke,
+                        StrokeCap.Round
+                    )
+                }
             }
+
+            if (shown > 1) {
+                for (i in 0 until shown - 1) {
+                    val x1 = firstX + i * cellW
+                    val x2 = x1 + cellW
+                    val mid = (x1 + x2) / 2f
+                    val text = legLabels.getOrNull(i).orEmpty()
+                    val layout = if (text.isEmpty()) {
+                        null
+                    } else {
+                        measurer.measure(AnnotatedString(text), labelStyle)
+                    }
+                    val halfGap = layout?.let { it.size.width / 2f + gapPad } ?: 0f
+                    val from = x1 + dotR
+                    val to = x2 - dotR
+                    if (layout != null && to - from > halfGap * 2f + 2.dp.toPx()) {
+                        // 线在中间让位给「路程时长」，读起来就是「这一段的路上要多久」
+                        piece(from, mid - halfGap)
+                        piece(mid + halfGap, to)
+                        drawText(
+                            textMeasurer = measurer,
+                            text = text,
+                            style = if (fillEnd != null && fillEnd >= mid) passedStyle else labelStyle,
+                            topLeft = Offset(mid - layout.size.width / 2f, y - layout.size.height / 2f)
+                        )
+                    } else {
+                        piece(from, to)
+                    }
+                }
+            }
+
             repeat(shown) { i ->
                 val reached = when {
                     frac == null -> false
@@ -2241,25 +3027,24 @@ private fun HorizontalTripProgress(
                     else -> i.toFloat() / (shown - 1) <= frac
                 }
                 drawCircle(
-                    color = if (reached) Color.White else Color.White.copy(alpha = 0.42f),
-                    radius = 2.2.dp.toPx(),
+                    color = if (reached) color else dotColor,
+                    radius = dotR,
                     center = Offset(firstX + i * cellW, y)
                 )
             }
             // 当前位置：停留时套一圈光晕，行驶时在两站之间画一个行进点
-            if (frac != null && phase != null) {
-                val cx = firstX + (lastX - firstX) * frac
+            if (fillEnd != null && phase != null) {
                 when (phase) {
                     TripPhase.STAYING, TripPhase.FINISHED -> drawCircle(
-                        color = Color.White.copy(alpha = 0.26f),
+                        color = color.copy(alpha = 0.24f),
                         radius = 5.dp.toPx(),
-                        center = Offset(cx, y)
+                        center = Offset(fillEnd, y)
                     )
 
                     TripPhase.MOVING -> drawCircle(
-                        color = Color.White,
+                        color = movingDotColor,
                         radius = 2.8.dp.toPx(),
-                        center = Offset(cx, y)
+                        center = Offset(fillEnd, y)
                     )
 
                     TripPhase.NOT_STARTED -> Unit
@@ -2579,7 +3364,7 @@ private fun PaceChip(text: String, fontSize: TextUnit = 8.5.sp) {
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
             fontSize = fontSize,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

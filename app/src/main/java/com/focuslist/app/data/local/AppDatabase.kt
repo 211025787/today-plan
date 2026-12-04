@@ -196,6 +196,17 @@ private val MIGRATION_13_14 = object : Migration(13, 14) {
 }
 
 /**
+ * v14 → v15：计划增加每日目标金额（分，有符号）。
+ *
+ * 负数=支出、正数=收入、0=不用金额；旧计划全部为 0，行为与升级前完全一致。
+ */
+private val MIGRATION_14_15 = object : Migration(14, 15) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE plans ADD COLUMN dailyGoalCents INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/**
  * 应用本地数据库（Room）：业务数据全部保存在设备。
  *
  * 除了旅游规划的底图瓦片与真实路线按需联网外，应用不发起其它网络请求，
@@ -216,6 +227,7 @@ private val MIGRATION_13_14 = object : Migration(13, 14) {
  * - v12：计划增加执行日规则（周几多选 / 仅工作日 / 仅休息日）
  * - v13：行程增加出发时刻，行程进度条按真实开始时间推进
  * - v14：计划增加分类字段，日期单元格展示分类徽标和独立规划进度
+ * - v15：计划增加每日目标金额（分，有符号），理财计划改为记正负金额而不是时长
  */
 @Database(
     entities = [
@@ -232,7 +244,7 @@ private val MIGRATION_13_14 = object : Migration(13, 14) {
         TripStopEntity::class,
         TripLegEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -313,7 +325,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
-                        MIGRATION_13_14
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .fallbackToDestructiveMigration()
                     .build()

@@ -566,6 +566,22 @@ class HomeViewModel(
     }
 
     /**
+     * 改一条理财计划的金额（在统计弹层的金额条上拖出来的值）。
+     *
+     * 理财没有「今天的秒数」，能改的就是这笔账本身，所以直接写回计划实体；
+     * 单日的一笔改的就是那天，早期范围型的计划改的是它每天的金额。
+     *
+     * @param planId 计划 ID
+     * @param cents 新金额（分，有符号：负=支出）
+     */
+    fun setDailyAmount(planId: Long, cents: Long) {
+        viewModelScope.launch {
+            val plan = planRepository.getPlan(planId) ?: return@launch
+            planRepository.save(plan.copy(dailyGoalCents = cents))
+        }
+    }
+
+    /**
      * 切换某计划的多选勾选状态；首次勾选时进入多选模式。
      *
      * @param planId 计划 ID

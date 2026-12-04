@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PinDrop
@@ -75,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -158,6 +160,11 @@ fun TravelScreen(
     var pickingFirstStopStart by remember { mutableStateOf(false) }
     // 地图页顶栏：点「出发时间」胶囊直接改第一站开始时间
     var editingTripStart by remember { mutableStateOf(false) }
+    // 顶栏 / 底部行程条的真实高度：空态引导卡要落在两者之间的可视区正中，
+    // 光靠写死的 padding 会随状态栏、有无行程条而偏上或偏下
+    var topBarPx by remember { mutableStateOf(0) }
+    var hintPx by remember { mutableStateOf(0) }
+    var bottomBarPx by remember { mutableStateOf(0) }
 
     // 导出行程到系统日历：一个行程 = 一个覆盖整段日期的整天事件
     val exportScope = rememberCoroutineScope()
@@ -243,7 +250,8 @@ fun TravelScreen(
     LaunchedEffect(plan.trip?.id, sheet) {
         if (plan.trip == null) {
             when (sheet) {
-                is TravelSheet.Stop, TravelSheet.Search, TravelSheet.Plan -> sheet = null
+                is TravelSheet.Stop, TravelSheet.Search, TravelSheet.Plan,
+                TravelSheet.QuickStop -> sheet = null
                 else -> Unit
             }
         }
@@ -291,7 +299,8 @@ fun TravelScreen(
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp)
-                .padding(top = 6.dp),
+                .padding(top = 6.dp)
+                .onSizeChanged { topBarPx = it.height },
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -368,15 +377,55 @@ fun TravelScreen(
                     if (plan.hasTrip) picking = !picking else sheet = TravelSheet.Library
                 }
             )
-            AnimatedVisibility(visible = picking, enter = fadeIn(), exit = fadeOut()) {
-                Text(
-                    text = "点按地图上任意位置，把它加为下一站",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .glass(cornerRadius = 12.dp, fillAlpha = 0.88f)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+            AnimatedVisibility(
+                visible = picking,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.onSizeChanged { hintPx = it.height }
+            ) {
+                // 提示条要跟着搜索条一起水平居中：AnimatedVisibility 只按内容宽度摆，
+                // 外面不套一层满宽的居中 Box 就会贴在左边
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "点按地图上任意位置，把它加为下一站",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .glass(cornerRadius = 12.dp, fillAlpha = 0.88f)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            // 不在选点时，同一行放「一句话加地点」入口：一行文字就落一站，比搜索快
+            if (!picking && plan.hasTrip) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .glass(cornerRadius = 14.dp, fillAlpha = 0.88f)
+                            .clickable { sheet = TravelSheet.QuickStop }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = tripColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "一句话加地点",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
@@ -410,6 +459,7 @@ fun TravelScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp)
                     .padding(bottom = 32.dp)
+                    .onSizeChanged { bottomBarPx = it.height }
             ) {
                 ItineraryStrip(
                     plan = plan,
@@ -429,11 +479,21 @@ fun TravelScreen(
         }
 
         // 空态：没有行程 / 行程里还没有地点（首次读取完成后再显示，避免闪一下）
-        if (ready && (!plan.hasTrip || plan.stops.isEmpty())) {
+        // 顶栏与底部行程条都在浮动，卡片要在两者夹出来的那块可视区里真正居中：
+        // 上下避让取较高的一侧，这样不管行程条在不在，卡片都落在屏幕横向中轴上。
+        if (ready && topBarPx > 0 && (!plan.hasTrip || plan.stops.isEmpty())) {
+            // 没有行程条时不能沿用上一次量到的高度，否则删掉行程后卡片会莫名往下沉
+            val bottomPx = if (plan.hasTrip) bottomBarPx else 0
+            // 选点提示是顶栏里的临时一行，不算进固定高度，否则提示一冒出来卡片就往下挪
+            val topPx = (topBarPx - hintPx).coerceAtLeast(0)
+            val avoid = maxOf(
+                with(density) { topPx.toDp() } + 8.dp,
+                with(density) { bottomPx.toDp() } + 8.dp
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 158.dp, bottom = 200.dp)
+                    .padding(top = avoid, bottom = avoid)
                     .padding(horizontal = 24.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -499,6 +559,26 @@ fun TravelScreen(
                 picking = true
             },
             poiClient = poiClient
+        )
+
+        TravelSheet.QuickStop -> QuickStopSheet(
+            color = tripColor,
+            lastStopName = plan.stops.lastOrNull()?.name,
+            onDismiss = { sheet = null },
+            onPickOnMap = {
+                sheet = null
+                picking = true
+            },
+            onAdd = { drafts ->
+                val isFirstStop = plan.stops.isEmpty()
+                // 只提交认出坐标的站；多站一次写入由 ViewModel 串行落库，站序不会乱
+                viewModel.addStops(
+                    drafts.mapNotNull { draft -> draft.place?.let { it to draft.stayMinutes } }
+                )
+                sheet = null
+                // 第一站落库后同样问一下「几点开始」，卡片进度才有起点
+                if (isFirstStop) pickingFirstStopStart = true
+            }
         )
 
         is TravelSheet.Stop -> {
@@ -669,6 +749,9 @@ private sealed interface TravelSheet {
 
     /** 站点 / 交通编辑 */
     data class Stop(val target: StopTarget, val openTraffic: Boolean) : TravelSheet
+
+    /** 一句话加地点 */
+    data object QuickStop : TravelSheet
 }
 
 /**
@@ -1030,7 +1113,8 @@ private fun StopChip(stop: TripStopEntity, index: Int, color: Color, onClick: ()
         }
         Text(
             text = if (stop.stayMinutes > 0) {
-                "停留 ${TravelFormat.duration(stop.stayMinutes)}"
+                // 行程条只有一拇指宽，「停留 1 天 6 小时」会被省略号吃掉，统一用 1d6h 这种短单位
+                "停留 ${TravelFormat.compact(stop.stayMinutes)}"
             } else {
                 "路过"
             },
@@ -1123,11 +1207,15 @@ private fun EmptyOverlay(
     Box(
         modifier = modifier
             .pointerInput(Unit) { detectTapGestures { } }
-            .glass(cornerRadius = 26.dp, fillAlpha = 0.90f)
+            .glass(cornerRadius = 26.dp, fillAlpha = 0.90f),
+        contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
+                // 必须满宽：卡片被 widthIn 撑到 380dp，而内容只有一两行字那么宽，
+                // 不满宽的话 Column 会按内容宽度贴在卡片左边，整块内容看着就偏左
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 22.dp)
         ) {

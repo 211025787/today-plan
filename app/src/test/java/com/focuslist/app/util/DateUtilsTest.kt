@@ -70,4 +70,41 @@ class DateUtilsTest {
         // 超出目标后继续计时显示为负值
         assertEquals("-03:20", DateUtils.formatCountdown(-200))
     }
+
+    @Test
+    fun localDayToUtcDay_keepsSameCalendarDay() {
+        // 12 月 3 日的本地 0 点，换到 UTC 也必须是「12 月 3 日 00:00」，
+        // 否则 Material3 的 DatePicker 会把它显示成 12 月 2 日（东八区少 8 小时）
+        val localDay = Calendar.getInstance().apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 3)
+        }.timeInMillis
+        val utc = DateUtils.localDayToUtcDay(localDay)
+        val utcCal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = utc }
+        assertEquals(2026, utcCal.get(Calendar.YEAR))
+        assertEquals(Calendar.DECEMBER, utcCal.get(Calendar.MONTH))
+        assertEquals(3, utcCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(0, utcCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, utcCal.get(Calendar.MINUTE))
+    }
+
+    @Test
+    fun utcDayToLocalDay_roundTrips() {
+        val localDay = Calendar.getInstance().apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 3)
+        }.timeInMillis
+        assertEquals(localDay, DateUtils.utcDayToLocalDay(DateUtils.localDayToUtcDay(localDay)))
+
+        // 选择器里点「12 月 5 日」拿回来的 UTC 0 点，落库必须还是本地 12 月 5 日 0 点
+        val pickedUtc = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 5)
+        }.timeInMillis
+        val pickedLocal = DateUtils.utcDayToLocalDay(pickedUtc)
+        val cal = Calendar.getInstance().apply { timeInMillis = pickedLocal }
+        assertEquals(5, cal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(0, cal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, cal.get(Calendar.MINUTE))
+    }
 }

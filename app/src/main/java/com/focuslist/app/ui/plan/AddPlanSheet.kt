@@ -2,6 +2,7 @@ package com.focuslist.app.ui.plan
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -52,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,6 +67,7 @@ import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.DateUtils
 import com.focuslist.app.util.DayRule
+import com.focuslist.app.util.Money
 import com.focuslist.app.util.PlanSchedule
 import com.focuslist.app.util.PlanAdvice
 import com.focuslist.app.util.PlanCategory
@@ -140,26 +143,42 @@ fun AddPlanSheet(
     var colorHex by remember { mutableStateOf(PlanColorPool.first()) }
     var category by remember { mutableStateOf(PlanCategory.OTHER) }
     var goalMinutes by remember { mutableIntStateOf(30) }
+    // 理财计划的“目标”是钱不是时间：这里存用户输入的元（不含符号）与方向（支出=负）
+    var moneyText by remember { mutableStateOf("") }
+    var moneyExpense by remember { mutableStateOf(true) }
     // 默认生效范围：今天起 30 天
     var startDate by remember { mutableStateOf(DateUtils.startOfDay(System.currentTimeMillis())) }
     var endDate by remember { mutableStateOf(DateUtils.startOfDay(System.currentTimeMillis()) + 30 * DateUtils.DAY_MILLIS) }
+    // 理财只记一天，不需要范围：默认今天，选完直接把起止都落在这天
+    var financeDate by remember { mutableStateOf(DateUtils.startOfDay(System.currentTimeMillis())) }
     // 重复规则：默认每天都做，与升级前的老计划一致
     var ruleMode by remember { mutableIntStateOf(MODE_EVERY) }
     var weekdaysMask by remember { mutableIntStateOf(WeekdayMask.NONE) }
 
     // 日期选择器目标：true 改开始，false 改结束
     var showDatePicker by remember { mutableStateOf(false) }
+    // 理财的单日选择器
+    var showFinanceDatePicker by remember { mutableStateOf(false) }
 
-    // 区间保证正序，用户把结束选到开始之前也能正常保存
-    val rangeStart = minOf(startDate, endDate)
-    val rangeEnd = maxOf(startDate, endDate)
-    val effectiveRule = when (ruleMode) {
-        MODE_WORKDAY -> DayRule.WORKDAY
-        MODE_REST -> DayRule.REST_DAY
-        else -> DayRule.EVERY_DAY
+    // 理财：目标按「正负金额」填；其它分类仍是每日时长
+    val isFinance = category == PlanCategory.FINANCE
+    // 区间保证正序，用户把结束选到开始之前也能正常保存。
+    // 理财只记一天：起止都落在选中的那一天，重复规则也就没意义了。
+    val rangeStart = if (isFinance) financeDate else minOf(startDate, endDate)
+    val rangeEnd = if (isFinance) financeDate else maxOf(startDate, endDate)
+    val effectiveRule = if (isFinance) {
+        DayRule.EVERY_DAY
+    } else {
+        when (ruleMode) {
+            MODE_WORKDAY -> DayRule.WORKDAY
+            MODE_REST -> DayRule.REST_DAY
+            else -> DayRule.EVERY_DAY
+        }
     }
     // 自定义周几但一个都没选时按「每天」处理，避免存出一个永远不生效的计划
-    val effectiveMask = if (ruleMode == MODE_PICK && weekdaysMask != WeekdayMask.NONE) {
+    val effectiveMask = if (isFinance) {
+        WeekdayMask.ALL
+    } else if (ruleMode == MODE_PICK && weekdaysMask != WeekdayMask.NONE) {
         weekdaysMask
     } else {
         WeekdayMask.ALL
@@ -175,6 +194,9 @@ fun AddPlanSheet(
     val adviceApplied = advice != null &&
         effectiveRule == advice.rule &&
         effectiveMask == advice.mask
+    // 理财：金额输入（正负由支出/收入胶囊决定）
+    val moneyCents = Money.parseCents(moneyText, moneyExpense)
+    val goalReady = if (isFinance) moneyCents != null else true
 
     val sheetState = rememberModalBottomSheetState(
         // 表单较高，直接完全展开，不要停在半屏还要再滑一下
@@ -189,7 +211,11 @@ fun AddPlanSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("添加计划", style = MaterialTheme.typography.titleMedium)
+            // 理财不是「养成的计划」，是记在今天（或某一天）的一笔账
+            Text(
+                if (isFinance) "记一笔" else "添加计划",
+                style = MaterialTheme.typography.titleMedium
+            )
 
             PlanTemplateBar(
                 templates = templates,
@@ -337,6 +363,15 @@ fun AddPlanSheet(
                 }
             }
 
+            // 理财：目标记的是钱（支出为负、收入为正），不该出现在分钟滑杆上
+            if (isFinance) {
+                FinanceGoalInput(
+                    amount = moneyText,
+                    expense = moneyExpense,
+                    onAmountChange = { moneyText = it },
+                    onExpenseChange = { moneyExpense = it }
+                )
+            } else {
             // 每日目标时长：自绘轨道 + 大圆手柄，拖到手边就能看出当前值
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("每日目标时长", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -393,116 +428,160 @@ fun AddPlanSheet(
                     }
                 }
             )
-
-            // 生效日期范围
-            Text("执行日期范围", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            // 点一次直接选整段：日期范围选择器可以一次拖出起止两天
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, fieldGlassBorder(), RoundedCornerShape(14.dp))
-                    .clickable { showDatePicker = true }
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DateRange,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "${dayFormat.format(Date(startDate))} – ${dayFormat.format(Date(endDate))}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "选择范围",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
             }
 
-            // 重复规则：决定范围里哪些天真的要执行
-            Text("重复", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                RuleChip(
-                    label = "每天",
-                    selected = ruleMode == MODE_EVERY,
-                    onClick = { ruleMode = MODE_EVERY }
+            if (isFinance) {
+                // 理财是「记一笔」：不选范围、不设重复，只指定哪一天
+                Text(
+                    "日期",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                RuleChip(
-                    label = "自选周几",
-                    selected = ruleMode == MODE_PICK,
-                    onClick = {
-                        ruleMode = MODE_PICK
-                        // 首次切到自定义时给个合理默认：周一到周五
-                        if (weekdaysMask == WeekdayMask.NONE) {
-                            weekdaysMask = WeekdayMask.WEEKDAYS
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, fieldGlassBorder(), RoundedCornerShape(14.dp))
+                        .clickable { showFinanceDatePicker = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DateRange,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "${dayFormat.format(Date(financeDate))} ${weekdayName(financeDate)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "选择日期",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = "只记这一天，不按天重复",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                // 生效日期范围
+                Text("执行日期范围", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 点一次直接选整段：日期范围选择器可以一次拖出起止两天
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, fieldGlassBorder(), RoundedCornerShape(14.dp))
+                        .clickable { showDatePicker = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DateRange,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "${dayFormat.format(Date(startDate))} – ${dayFormat.format(Date(endDate))}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "选择范围",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                // 重复规则：决定范围里哪些天真的要执行
+                Text("重复", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    RuleChip(
+                        label = "每天",
+                        selected = ruleMode == MODE_EVERY,
+                        onClick = { ruleMode = MODE_EVERY }
+                    )
+                    RuleChip(
+                        label = "自选周几",
+                        selected = ruleMode == MODE_PICK,
+                        onClick = {
+                            ruleMode = MODE_PICK
+                            // 首次切到自定义时给个合理默认：周一到周五
+                            if (weekdaysMask == WeekdayMask.NONE) {
+                                weekdaysMask = WeekdayMask.WEEKDAYS
+                            }
+                        }
+                    )
+                    RuleChip(
+                        label = "工作日",
+                        selected = ruleMode == MODE_WORKDAY,
+                        onClick = { ruleMode = MODE_WORKDAY }
+                    )
+                    RuleChip(
+                        label = "休息日",
+                        selected = ruleMode == MODE_REST,
+                        onClick = { ruleMode = MODE_REST }
+                    )
+                }
+
+                if (ruleMode == MODE_PICK) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        WeekdayMask.ORDER.forEachIndexed { index, bit ->
+                            val on = (weekdaysMask and bit) != 0
+                            Text(
+                                text = WeekdayMask.LABELS[index],
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                    .clickable {
+                                        weekdaysMask = if (on) {
+                                            weekdaysMask and bit.inv()
+                                        } else {
+                                            weekdaysMask or bit
+                                        }
+                                    }
+                                    .padding(vertical = 9.dp)
+                            )
                         }
                     }
-                )
-                RuleChip(
-                    label = "工作日",
-                    selected = ruleMode == MODE_WORKDAY,
-                    onClick = { ruleMode = MODE_WORKDAY }
-                )
-                RuleChip(
-                    label = "休息日",
-                    selected = ruleMode == MODE_REST,
-                    onClick = { ruleMode = MODE_REST }
-                )
-            }
-
-            if (ruleMode == MODE_PICK) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    WeekdayMask.ORDER.forEachIndexed { index, bit ->
-                        val on = (weekdaysMask and bit) != 0
+                    if (weekdaysMask == WeekdayMask.NONE) {
+                        // 全都不选时按每天处理（与老计划一致），先把规则说清楚
                         Text(
-                            text = WeekdayMask.LABELS[index],
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(
-                                    if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                                )
-                                .clickable {
-                                    weekdaysMask = if (on) {
-                                        weekdaysMask and bit.inv()
-                                    } else {
-                                        weekdaysMask or bit
-                                    }
-                                }
-                                .padding(vertical = 9.dp)
+                            text = "一个都不选时按「每天」执行",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                if (weekdaysMask == WeekdayMask.NONE) {
-                    // 全都不选时按每天处理（与老计划一致），先把规则说清楚
-                    Text(
-                        text = "一个都不选时按「每天」执行",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
 
-            // 结果预览：共几天 + 具体落到哪些日期，避免「选了范围却不知道落在哪天」
-            RulePreview(
-                summary = "${PlanSchedule.describe(effectiveMask, effectiveRule)} · 共 $activeCount 天",
-                days = activeDays,
-                moreCount = (activeCount - activeDays.size).coerceAtLeast(0)
-            )
+                // 结果预览：共几天 + 具体落到哪些日期，避免「选了范围却不知道落在哪天」
+                RulePreview(
+                    summary = "${PlanSchedule.describe(effectiveMask, effectiveRule)} · 共 $activeCount 天",
+                    days = activeDays,
+                    moreCount = (activeCount - activeDays.size).coerceAtLeast(0)
+                )
+            }
 
             // 智能建议：不同类别节奏不同，健身留恢复日、学习每天坚持
             val tip = advice
@@ -557,22 +636,26 @@ fun AddPlanSheet(
                                 category = category.storageKey,
                                 colorHex = colorHex,
                                 dailyGoalMinutes = goalMinutes,
+                                dailyGoalCents = if (isFinance) (moneyCents ?: 0L) else 0L,
                                 startDate = rangeStart,
                                 endDate = rangeEnd,
                                 weekdaysMask = effectiveMask,
                                 dayRule = effectiveRule
                             )
                         )
-                        // 自动沉淀为模板，下次一键复用
-                        PlanTemplates.create(
-                            title = title,
-                            icon = icon,
-                            dailyMinutes = goalMinutes,
-                            durationDays = PlanTemplates.daysBetween(rangeStart, rangeEnd),
-                            colorHex = colorHex
-                        )?.let(onRemember)
+                        // 自动沉淀为模板，下次一键复用。
+                        // 理财是「记一笔」而不是要养成的习惯（模板也只存分钟数），不往里塞。
+                        if (!isFinance) {
+                            PlanTemplates.create(
+                                title = title,
+                                icon = icon,
+                                dailyMinutes = goalMinutes,
+                                durationDays = PlanTemplates.daysBetween(rangeStart, rangeEnd),
+                                colorHex = colorHex
+                            )?.let(onRemember)
+                        }
                     },
-                    enabled = title.isNotBlank() && activeCount > 0,
+                    enabled = title.isNotBlank() && activeCount > 0 && goalReady,
                     modifier = Modifier.weight(1f)
                 ) { Text("保存") }
             }
@@ -590,6 +673,18 @@ fun AddPlanSheet(
                 startDate = s0
                 endDate = e0
                 showDatePicker = false
+            }
+        )
+    }
+
+    // 理财只选一天，用单日选择器（不出范围那种两头拖的界面）
+    if (showFinanceDatePicker) {
+        DatePickerDialogWrapper(
+            initialMillis = financeDate,
+            onDismiss = { showFinanceDatePicker = false },
+            onConfirm = { picked ->
+                financeDate = DateUtils.startOfDay(picked)
+                showFinanceDatePicker = false
             }
         )
     }
@@ -703,5 +798,119 @@ private fun DateChip(label: String, onClick: () -> Unit) {
             .background(MaterialTheme.colorScheme.primaryContainer)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp)
+    )
+}
+
+/** 支出用红、收入用绿：和记账应用的习惯一致，扫一眼就知道方向。 */
+private val ExpenseRed = Color(0xFFE0523F)
+private val IncomeGreen = Color(0xFF2E9E6B)
+
+/**
+ * 理财计划的「每日目标金额」输入。
+ *
+ * 理财不该按分钟计时，目标是钱：支出填负数、收入填正数，
+ * 所以这里给的是「支出 / 收入」两个方向键 + 一个金额输入框，
+ * 而不是时长滑杆。输入框只收数字和一个小数点（最多两位）。
+ *
+ * @param amount 当前输入的元金额（不含符号）
+ * @param expense true=支出（存成负数），false=收入（存成正数）
+ * @param onAmountChange 金额文本变化回调
+ * @param onExpenseChange 方向切换回调
+ */
+@Composable
+private fun FinanceGoalInput(
+    amount: String,
+    expense: Boolean,
+    onAmountChange: (String) -> Unit,
+    onExpenseChange: (Boolean) -> Unit
+) {
+    val accent = if (expense) ExpenseRed else IncomeGreen
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "金额",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        // 方向切换：两枚胶囊，选中那枚用对应的红/绿实底
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                .padding(3.dp)
+        ) {
+            listOf("支出" to true, "收入" to false).forEach { (label, isExpense) ->
+                val picked = expense == isExpense
+                val tone = if (isExpense) ExpenseRed else IncomeGreen
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (picked) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (picked) tone else Color.Transparent)
+                        .clickable { onExpenseChange(isExpense) }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(fieldGlassFill())
+            .border(1.dp, fieldGlassBorder(), RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = "¥",
+            style = MaterialTheme.typography.headlineSmall,
+            color = accent
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(modifier = Modifier.weight(1f)) {
+            if (amount.isEmpty()) {
+                Text(
+                    text = "0",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                )
+            }
+            BasicTextField(
+                value = amount,
+                onValueChange = { raw ->
+                    // 只允许数字与一个小数点，小数最多两位：手滑不会把金额打成一堆符号
+                    val cleaned = raw.filter { it.isDigit() || it == '.' }
+                    val dot = cleaned.indexOf('.')
+                    val safe = if (dot < 0) {
+                        cleaned.take(9)
+                    } else {
+                        cleaned.substring(0, dot + 1).take(10) + cleaned.substring(dot + 1).take(2)
+                    }
+                    // 超过上限（1 亿）的输入直接不接收：与其存下一个撑破布局的数，
+                    // 不如让输入框停在能用的最大值上
+                    val cents = Money.parseCents(safe, true) ?: 0L
+                    if (-cents > Money.MAX_CENTS) return@BasicTextField
+                    onAmountChange(safe)
+                },
+                textStyle = MaterialTheme.typography.headlineSmall.copy(color = accent),
+                cursorBrush = SolidColor(accent),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Text(
+            text = if (expense) "支出" else "收入",
+            style = MaterialTheme.typography.labelSmall,
+            color = accent.copy(alpha = 0.8f)
+        )
+    }
+    Text(
+        text = "支出与收入分开累计，首页统计卡里看当月合计",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }

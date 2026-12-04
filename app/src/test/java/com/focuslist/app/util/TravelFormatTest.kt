@@ -40,6 +40,28 @@ class TravelFormatTest {
     }
 
     @Test
+    fun compact_usesSingleLetterUnits() {
+        assertEquals("0m", TravelFormat.compact(0))
+        assertEquals("45m", TravelFormat.compact(45))
+        assertEquals("59m", TravelFormat.compact(59))
+        assertEquals("1h", TravelFormat.compact(60))
+        assertEquals("1h30m", TravelFormat.compact(90))
+        // 超过 60 分钟不再只写「90m」以外的口径：一律 h + m
+        assertEquals("2h", TravelFormat.compact(120))
+        assertEquals("23h59m", TravelFormat.compact(1439))
+        assertEquals("1d", TravelFormat.compact(1440))
+        assertEquals("1d6h", TravelFormat.compact(1800))
+        assertEquals("2d", TravelFormat.compact(2880))
+        // 到「天」这一级就不再带分钟，卡面只留最有信息量的两位
+        assertEquals("3d12h", TravelFormat.compact(5040))
+    }
+
+    @Test
+    fun compact_negativeTreatedAsZero() {
+        assertEquals("0m", TravelFormat.compact(-90))
+    }
+
+    @Test
     fun duration_negativeTreatedAsZero() {
         assertEquals("0 分钟", TravelFormat.duration(-30))
     }

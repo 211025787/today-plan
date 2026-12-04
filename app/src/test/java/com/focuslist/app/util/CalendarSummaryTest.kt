@@ -3,6 +3,8 @@ package com.focuslist.app.util
 import com.focuslist.app.data.local.entity.PlanEntity
 import com.focuslist.app.data.local.entity.PlanLogEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
 
@@ -148,5 +150,103 @@ class CalendarSummaryTest {
         assertEquals(0, result.completed)
         assertEquals(0, result.total)
         assertEquals(emptyList<CalendarPlanSummary>(), result.plans)
+    }
+
+    /** 构造一个理财计划（目标是金额，不是分钟）。 */
+    private fun moneyPlan(id: Long, start: Long, end: Long, cents: Long): PlanEntity {
+        return PlanEntity(
+            id = id,
+            title = "记账$id",
+            category = PlanCategory.FINANCE.storageKey,
+            dailyGoalMinutes = 30,
+            dailyGoalCents = cents,
+            startDate = start,
+            endDate = end
+        )
+    }
+
+    @Test
+    fun `理财按当月收支合计且不参与完成率`() {
+        val monthStart = day(2026, Calendar.NOVEMBER, 1)
+        val monthEnd = day(2026, Calendar.NOVEMBER, 30)
+        // 11 月 1-3 日支出 200、收入 3000；再加一个普通学习计划作对照
+        val plans = listOf(
+            moneyPlan(1L, monthStart, day(2026, Calendar.NOVEMBER, 3), -20_000L),
+            moneyPlan(2L, monthStart, day(2026, Calendar.NOVEMBER, 3), 300_000L),
+            PlanEntity(
+                id = 3L,
+                title = "背书",
+                category = PlanCategory.STUDY.storageKey,
+                dailyGoalMinutes = 30,
+                startDate = monthStart,
+                endDate = monthStart
+            )
+        )
+        val logs = listOf(log(3L, monthStart, 30 * 60L))
+
+        val result = CalendarSummary.month(monthStart, plans, logs, monthEnd)
+
+        val finance = result.categories.first { it.category == PlanCategory.FINANCE }
+        assertEquals(60_000L, finance.expenseCents) // 200 × 3 天
+        assertEquals(900_000L, finance.incomeCents) // 3000 × 3 天
+        assertEquals(0, finance.completed)
+        assertEquals(0, finance.total)
+        assertTrue(finance.isMoney)
+
+        // 理财整类不进分母：只剩那个 1 天的学习计划
+        assertEquals(1, result.total)
+        assertEquals(1, result.completed)
+        assertEquals(100, result.percent)
+        val study = result.categories.first { it.category == PlanCategory.STUDY }
+        assertEquals(1, study.total)
+        assertFalse(study.isMoney)
+    }
+
+    @Test
+    fun `金额为零的理财计划仍按普通计划统计`() {
+        // v15 之前建的理财计划 dailyGoalCents 是 0，不能因此从统计里消失
+        val monthStart = day(2026, Calendar.NOVEMBER, 1)
+        val plans = listOf(
+            PlanEntity(
+                id = 1L,
+                title = "老理财",
+                category = PlanCategory.FINANCE.storageKey,
+                dailyGoalMinutes = 30,
+                startDate = monthStart,
+                endDate = monthStart
+            )
+        )
+        val logs = listOf(log(1L, monthStart, 30 * 60L))
+
+        val result = CalendarSummary.month(monthStart, plans, logs, monthStart)
+
+        val finance = result.categories.first { it.category == PlanCategory.FINANCE }
+        assertEquals(1, finance.total)
+        assertEquals(1, finance.completed)
+        assertFalse(finance.isMoney)
+        assertEquals(1, result.total)
+    }
+
+    @Test
+    fun `理财只算生效日且不受周末规则影响`() {
+        // 11 月 2 日（周一）到 11 月 8 日（周日），只在周末执行：应只累计 2 天
+        val monthStart = day(2026, Calendar.NOVEMBER, 1)
+        val plans = listOf(
+            PlanEntity(
+                id = 1L,
+                title = "周末记账",
+                category = PlanCategory.FINANCE.storageKey,
+                dailyGoalCents = -10_000L,
+                startDate = day(2026, Calendar.NOVEMBER, 2),
+                endDate = day(2026, Calendar.NOVEMBER, 8),
+                dayRule = 2
+            )
+        )
+
+        val result = CalendarSummary.month(monthStart, plans, emptyList(), monthStart)
+
+        val finance = result.categories.first { it.category == PlanCategory.FINANCE }
+        assertEquals(20_000L, finance.expenseCents)
+        assertEquals(0L, finance.incomeCents)
     }
 }

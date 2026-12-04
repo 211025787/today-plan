@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -65,6 +66,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.log2
 import kotlin.math.max
@@ -72,6 +75,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlin.math.sin
 
 /**
  * 屏幕上一张瓦片的摆放位置。
@@ -394,7 +398,7 @@ fun TravelMap(
         TextStyle(color = onSurface, fontSize = 10.sp, fontWeight = FontWeight.Medium)
     }
     val numberStyle = remember(color) {
-        TextStyle(color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        TextStyle(color = color, fontSize = 7.sp, fontWeight = FontWeight.Bold)
     }
     val legLabelStyle = remember(onSurface) {
         TextStyle(color = onSurface, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
@@ -457,18 +461,28 @@ fun TravelMap(
     }
 
     /**
-     * 站点标记的屏幕位置：起终点重合（环线回成都）时把后一个稍微错开，
-     * 否则两个编号会完全叠在一起，看不出这是一来一回。
+     * 站点标记的屏幕位置。
+     *
+     * **标记必须跟着地理坐标走**：早先的防重叠是「后一个点沿着 (-6dp, +62dp) 一路往下推」，
+     * 站点一多（十几站在同一个省）就变成一条竖直的长链，编号被推到离真实地点几百 dp 之外，
+     * 看上去就是「数字标记和地点全对不上」。现在只有在两个标**几乎完全重合**（12dp 内）时才
+     * 沿着真实位置绕小圈错开，两圈封顶（最多 28dp），既能让环线那种起终点重合的情况分得开，
+     * 又不会把标记带离它自己的位置。
      */
     fun stopMarkerPoints(): List<Offset> {
-        val collision = with(density) { 36.dp.toPx() }
-        val step = Offset(with(density) { -6.dp.toPx() }, with(density) { 62.dp.toPx() })
+        // 13dp ≈ 两个 12dp 的小圆刚好不压住的距离；10dp 的步长让一簇最多 12 个点在一圈半里排开
+        val collision = with(density) { 13.dp.toPx() }
+        val step = with(density) { 10.dp.toPx() }
         val result = ArrayList<Offset>(stopsGcj.size)
         stopsGcj.forEach { gcj ->
-            var p = state.project(gcj.lat, gcj.lon)
+            val anchor = state.project(gcj.lat, gcj.lon)
+            var p = anchor
             var guard = 0
-            while (guard < 8 && result.any { (it - p).getDistance() < collision }) {
-                p += step
+            while (guard < 12 && result.any { (it - p).getDistance() < collision }) {
+                // 绕真实位置转圈（6 个方向 + 两圈），而不是一味往一个方向推
+                val ring = 1f + guard / 6f
+                val angle = (guard % 6) * 60f * (PI.toFloat() / 180f)
+                p = anchor + Offset(cos(angle) * step * ring, sin(angle) * step * ring)
                 guard++
             }
             result.add(p)
@@ -477,8 +491,8 @@ fun TravelMap(
     }
 
     val tapHandler by rememberUpdatedState<(Offset) -> Unit> { point ->
-        val stopRadius = with(density) { 26.dp.toPx() }
-        val chipTopOffset = with(density) { 19.dp.toPx() }
+        val stopRadius = with(density) { 18.dp.toPx() }
+        val chipTopOffset = with(density) { 10.dp.toPx() }
         val chipHeight = with(density) { 21.dp.toPx() }
         val chipPadding = with(density) { 14.dp.toPx() }
         val markerPoints = stopMarkerPoints()
@@ -596,7 +610,7 @@ fun TravelMap(
                     path,
                     lineColor,
                     style = Stroke(
-                        width = 3.5.dp.toPx(),
+                        width = 2.5.dp.toPx(),
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
                         pathEffect = effect
@@ -639,15 +653,21 @@ fun TravelMap(
 
             // 站点：白色圆标 + 编号，下面挂「名称 · 停留时长」
             val markerPoints = stopMarkerPoints()
+            // 已经占住位置的「名称 · 停留」胶囊：站点一多，十几枚标签会互相盖成一片糊，
+            // 这里按先后顺序做一次矩形碰撞，后到的标签如果压到前面的就整枚跳过 ——
+            // 编号永远画，名字留给不打架的那几站，放大之后间距够了会自动都露出来
+            val labelBoxes = ArrayList<Rect>()
+            // 圆圈小一倍（11 → 6dp）：底图信息别被标记盖住，编号靠 7sp 的字撑住
+            val markerRadius = 6.dp.toPx()
             plan.stops.forEachIndexed { index, stop ->
                 val p = markerPoints[index]
                 if (p.x < -80.dp.toPx() || p.x > size.width + 80.dp.toPx()) return@forEachIndexed
                 if (p.y < -80.dp.toPx() || p.y > size.height + 80.dp.toPx()) return@forEachIndexed
                 // 标记圆圈缩小一点，减少底图遮挡
-                val radius = 11.dp.toPx()
-                drawCircle(Color.Black.copy(alpha = 0.16f), radius, Offset(p.x, p.y + 2.dp.toPx()))
+                val radius = markerRadius
+                drawCircle(Color.Black.copy(alpha = 0.14f), radius, Offset(p.x, p.y + 1.dp.toPx()))
                 drawCircle(surface, radius, p)
-                drawCircle(color, radius, p, style = Stroke(width = 2.dp.toPx()))
+                drawCircle(color, radius, p, style = Stroke(width = 1.3.dp.toPx()))
                 val number = stopNumbers.getOrNull(index)
                 if (number != null) {
                     drawText(
@@ -658,8 +678,18 @@ fun TravelMap(
                 val label = stopLabels.getOrNull(index) ?: return@forEachIndexed
                 val chipW = label.size.width + 14.dp.toPx()
                 val chipH = 20.dp.toPx()
-                val chipTop = p.y + radius + 4.dp.toPx()
+                val chipTop = p.y + radius + 3.dp.toPx()
                 val chipLeft = p.x - chipW / 2f
+                val box = Rect(chipLeft, chipTop, chipLeft + chipW, chipTop + chipH)
+                // 压到已画好的标签、或者压到别的站点圆标，这枚就先不写
+                val overLabel = labelBoxes.any { it.overlaps(box) }
+                val overMarker = markerPoints.indices.any { i ->
+                    i != index &&
+                        markerPoints[i].x in (chipLeft - markerRadius)..(chipLeft + chipW + markerRadius) &&
+                        markerPoints[i].y in (chipTop - markerRadius)..(chipTop + chipH + markerRadius)
+                }
+                if (overLabel || overMarker) return@forEachIndexed
+                labelBoxes += box
                 drawRoundRect(
                     color = surface.copy(alpha = if (dark) 0.88f else 0.93f),
                     topLeft = Offset(chipLeft, chipTop),

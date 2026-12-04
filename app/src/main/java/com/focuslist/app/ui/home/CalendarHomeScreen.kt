@@ -127,7 +127,9 @@ import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.AntiBurnInGlow
 import com.focuslist.app.ui.common.DayDetailState
 import com.focuslist.app.ui.common.ExpandableFab
+import com.focuslist.app.ui.common.FabItemTone
 import com.focuslist.app.ui.common.FabMenuItem
+import com.focuslist.app.ui.common.FabMenuSection
 import com.focuslist.app.ui.common.GlassCircleIconButton
 import com.focuslist.app.ui.common.antiBurnInDrift
 import com.focuslist.app.ui.note.DayNotePreviewCard
@@ -144,6 +146,8 @@ import com.focuslist.app.ui.plan.planIconEmoji
 import com.focuslist.app.util.CalendarLunarText
 import com.focuslist.app.util.CalendarSummary
 import com.focuslist.app.util.DateUtils
+import com.focuslist.app.util.Money
+import com.focuslist.app.util.PlanCategory
 import com.focuslist.app.util.DayRule
 import com.focuslist.app.util.DayWrapScript
 import com.focuslist.app.util.DayWraps
@@ -405,43 +409,6 @@ fun CalendarHomeScreen(
         }
     }
 
-    // 从系统日历导入：读取 .ics 文件，把每条日程落成一天到多天的计划
-    val icsImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val text = runCatching {
-                    appContext.contentResolver.openInputStream(uri)
-                        ?.bufferedReader()
-                        ?.use { it.readText() }
-                }.getOrNull()
-                val events = text?.let { Ics.parseEvents(it) }.orEmpty()
-                var imported = 0
-                events.forEachIndexed { index, event ->
-                    if (event.title.isNotBlank()) {
-                        container.planRepository.save(
-                            PlanEntity(
-                                title = event.title.take(50),
-                                icon = "🎯",
-                                colorHex = PlanColorPool[index % PlanColorPool.size],
-                                dailyGoalMinutes = 30,
-                                startDate = event.start,
-                                endDate = event.end
-                            )
-                        )
-                        imported++
-                    }
-                }
-                hintDialog = "导入日历" to if (imported > 0) {
-                    "已导入 $imported 条日程为计划"
-                } else {
-                    "没有找到可导入的日程，请确认文件是 .ics 格式"
-                }
-            }
-        }
-    }
-
     // 多选管理模式（纯 UI 状态）：选中日卡片页点击"管理"进入
     var manageMode by remember { mutableStateOf(false) }
     val selectedIds by viewModel.selectMode.collectAsState()
@@ -576,36 +543,59 @@ fun CalendarHomeScreen(
                                 }
                             )
 
-                            // 功能菜单：添加计划 / 备注 / 旅游规划 / 删除计划，点击向下展开
+                            // 功能菜单：按「新建 / 管理」分组，每项带一句说明，
+                            // 主操作突出、删除类用危险色，不再是一排长得一样的条目
                             ExpandableFab(
                                 prominent = false,
-                                items = listOf(
-                                    FabMenuItem(icon = "⚡", label = "一句话建计划", onClick = { showQuickPlan = true }),
-                                    FabMenuItem(icon = "📋", label = "添加计划", onClick = { showAddPlan = true }),
-                                    FabMenuItem(
-                                        icon = "📝",
-                                        label = "备注",
-                                        onClick = {
-                                            // 新备注默认关联当前查看的日期（未选中日则为今天）
-                                            onOpenNote(
-                                                -1L,
-                                                state.selectedDay ?: DateUtils.startOfDay(System.currentTimeMillis())
+                                sections = listOf(
+                                    FabMenuSection(
+                                        title = "新建",
+                                        items = listOf(
+                                            FabMenuItem(
+                                                icon = "⚡",
+                                                label = "一句话建计划",
+                                                subtitle = "说清要做什么，自动填好",
+                                                tone = FabItemTone.PRIMARY,
+                                                onClick = { showQuickPlan = true }
+                                            ),
+                                            FabMenuItem(
+                                                icon = "📋",
+                                                label = "添加计划",
+                                                subtitle = "名称、分类、目标、重复规则",
+                                                onClick = { showAddPlan = true }
+                                            ),
+                                            FabMenuItem(
+                                                icon = "🧳",
+                                                label = "旅游规划",
+                                                subtitle = "路线、站点与出行日期",
+                                                onClick = { showNewTrip = true }
+                                            ),
+                                            FabMenuItem(
+                                                icon = "📝",
+                                                label = "写备注",
+                                                subtitle = "给某一天记一笔",
+                                                onClick = {
+                                                    // 新备注默认关联当前查看的日期（未选中日则为今天）
+                                                    onOpenNote(
+                                                        -1L,
+                                                        state.selectedDay ?: DateUtils.startOfDay(System.currentTimeMillis())
+                                                    )
+                                                }
                                             )
-                                        }
+                                        )
                                     ),
-                                    FabMenuItem(icon = "🧳", label = "添加旅游规划", onClick = { showNewTrip = true }),
-                                    FabMenuItem(
-                                        icon = "📥",
-                                        label = "导入日历",
-                                        onClick = {
-                                            runCatching {
-                                                icsImportLauncher.launch(
-                                                    arrayOf("text/calendar", "text/*", "application/octet-stream")
-                                                )
-                                            }
-                                        }
-                                    ),
-                                    FabMenuItem(icon = "🗑️", label = "删除计划", onClick = { showRangeDelete = true })
+                                    FabMenuSection(
+                                        title = "管理",
+                                        items = listOf(
+                                            FabMenuItem(
+                                                icon = "🗑️",
+                                                label = "删除计划",
+                                                subtitle = "按日期范围批量清理",
+                                                tone = FabItemTone.DANGER,
+                                                onClick = { showRangeDelete = true }
+                                            )
+                                        )
+                                    )
                                 )
                             )
                         }
@@ -897,7 +887,11 @@ fun CalendarHomeScreen(
                         val dayTrips = viewModel.tripsOfDay(state, day)
                         val planCards = dayPlans.map { plan ->
                             val totalSec = viewModel.daySecondsOf(state, plan.id, day)
-                            val paceText = if (day == todayStart) {
+                            // 理财看的是金额，没有「进度落后几天」这回事：
+                            // 它的投入永远是 0 秒，硬算只会天天挂一个「落后 N 天」
+                            val moneyPlan = plan.dailyGoalCents != 0L &&
+                                PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE
+                            val paceText = if (day == todayStart && !moneyPlan) {
                                 val allSec = (planTotals[plan.id] ?: 0L) +
                                     (state.timers[plan.id]?.sessionSec ?: 0L)
                                 PlanPaces.chipText(
@@ -1118,6 +1112,10 @@ fun CalendarHomeScreen(
     // 长按原地松手不再弹任何东西（长按仍然用于抓起卡片拖动）。
     insightPlan?.let { plan ->
         val closeSheet = { insightPlan = null }
+        // 理财是「记一笔账」：存模板只存「每天几分钟」，导出日历也只会写成
+        // 「记账 · 每天 30 分钟」，对它都是错的口径，所以只留删除
+        val moneySheet = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE &&
+            plan.dailyGoalCents != 0L
         PlanInsightSheet(
             plan = plan,
             todaySeconds = viewModel.daySecondsOf(
@@ -1129,35 +1127,44 @@ fun CalendarHomeScreen(
             settingsStore = container.settingsStore,
             onDismiss = closeSheet,
             onTodayMinutesChange = { minutes -> viewModel.setTodayMinutes(plan.id, minutes) },
-            actions = listOf(
-                PlanSheetAction(Icons.Default.Star, "存为模板") {
-                    closeSheet()
-                    val template = PlanTemplates.fromPlan(
-                        title = plan.title,
-                        icon = plan.icon,
-                        dailyMinutes = plan.dailyGoalMinutes,
-                        startAt = plan.startDate,
-                        endAt = plan.endDate,
-                        colorHex = plan.colorHex
+            onTodayAmountChange = { cents -> viewModel.setDailyAmount(plan.id, cents) },
+            actions = buildList {
+                if (!moneySheet) {
+                    add(
+                        PlanSheetAction(Icons.Default.Star, "存为模板") {
+                            closeSheet()
+                            val template = PlanTemplates.fromPlan(
+                                title = plan.title,
+                                icon = plan.icon,
+                                dailyMinutes = plan.dailyGoalMinutes,
+                                startAt = plan.startDate,
+                                endAt = plan.endDate,
+                                colorHex = plan.colorHex
+                            )
+                            if (template == null) {
+                                hintDialog = "计划模板" to "该计划没有名称，无法存为模板"
+                            } else {
+                                rememberTemplate(template)
+                                hintDialog = "计划模板" to
+                                    "已把「${template.title}」存为模板，下次添加时点一下就能复用"
+                            }
+                        }
                     )
-                    if (template == null) {
-                        hintDialog = "计划模板" to "该计划没有名称，无法存为模板"
-                    } else {
-                        rememberTemplate(template)
-                        hintDialog = "计划模板" to
-                            "已把「${template.title}」存为模板，下次添加时点一下就能复用"
-                    }
-                },
-                PlanSheetAction(Icons.Default.DateRange, "导出日历") {
-                    closeSheet()
-                    icsPlan = plan
-                    icsLauncher.launch(Ics.fileNameOf(icsOf(plan)))
-                },
-                PlanSheetAction(Icons.Default.Delete, "删除计划", destructive = true) {
-                    closeSheet()
-                    deleteConfirmPlan = plan
+                    add(
+                        PlanSheetAction(Icons.Default.DateRange, "导出日历") {
+                            closeSheet()
+                            icsPlan = plan
+                            icsLauncher.launch(Ics.fileNameOf(icsOf(plan)))
+                        }
+                    )
                 }
-            ),
+                add(
+                    PlanSheetAction(Icons.Default.Delete, "删除计划", destructive = true) {
+                        closeSheet()
+                        deleteConfirmPlan = plan
+                    }
+                )
+            },
             hint = "长按卡片拖动换位置，右下角拖动改大小"
         )
     }
@@ -1353,6 +1360,8 @@ private fun GradientPlanCard(
     onEnterResize: () -> Unit
 ) {
     val base = parseThemeColor(plan.colorHex)
+    // 理财计划目标记的是钱：卡片上不写倒计时/分钟，直接写金额
+    val financePlan = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE
     val goalSec = plan.dailyGoalMinutes * 60L
     val percent = if (goalSec > 0) {
         (todaySec.toFloat() / goalSec.toFloat() * 100f).toInt()
@@ -1425,8 +1434,12 @@ private fun GradientPlanCard(
         }
 
         // 响应式内容：按当前尺寸切换布局，保证各档位都清晰易读
-        val countdownText = "${DateUtils.formatCountdown(remainSec)} / ${plan.dailyGoalMinutes} 分钟" +
-            if (running) " · 计时中" else ""
+        val countdownText = if (financePlan) {
+            "目标 ${planGoalLabel(plan)}" + if (running) " · 计时中" else ""
+        } else {
+            "${DateUtils.formatCountdown(remainSec)} / ${plan.dailyGoalMinutes} 分钟" +
+                if (running) " · 计时中" else ""
+        }
         when (effectiveSize) {
             PlanCardSize.SMALL -> {
                 // 1×1：emoji + 完成率，极简玻璃拟态
@@ -1600,7 +1613,7 @@ private fun GradientPlanCard(
                         )
                     }
                     Text(
-                        text = "今日 ${todaySec / 60}分 · 目标 ${plan.dailyGoalMinutes}分" + if (running) " · 计时中" else "",
+                        text = "今日 ${todaySec / 60}分 · 目标 ${planGoalLabel(plan)}" + if (running) " · 计时中" else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                         modifier = Modifier.padding(top = 6.dp)
@@ -1669,7 +1682,7 @@ private fun GradientPlanCard(
                         )
                     }
                     Text(
-                        text = "每日目标 ${plan.dailyGoalMinutes} 分钟" + if (running) " · 计时中" else "",
+                        text = "每日目标 ${planGoalLabel(plan)}" + if (running) " · 计时中" else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                         modifier = Modifier.padding(top = 6.dp)
@@ -1737,7 +1750,7 @@ private fun GradientPlanCard(
                             )
                         }
                         Text(
-                            text = " ${plan.dailyGoalMinutes}分",
+                            text = " ${planGoalLabel(plan)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.75f)
                         )
@@ -1977,7 +1990,7 @@ private fun RangeDeleteDialog(
                             )
                             Text("${planIconEmoji(plan.icon)} ${plan.title}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Text(
-                                text = "${plan.dailyGoalMinutes} 分钟/天",
+                                text = "${planGoalLabel(plan)}/天",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2782,4 +2795,22 @@ private fun android.content.Context.findActivity(): androidx.activity.ComponentA
         current = (current as? android.content.ContextWrapper)?.baseContext
     }
     return null
+}
+
+/**
+ * 计划目标的展示文案。
+ *
+ * 普通计划是每日时长（「30 分钟」），理财计划是每日金额（「-¥200」/「+¥3,000」）——
+ * 理财本来就不该按分钟算，卡片和摘要里凡是出现「目标」的地方都走这里。
+ *
+ * @param plan 计划实体
+ * @return 可直接拼进文案的目标文本
+ */
+private fun planGoalLabel(plan: PlanEntity): String {
+    val finance = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE
+    return if (finance && plan.dailyGoalCents != 0L) {
+        Money.format(plan.dailyGoalCents)
+    } else {
+        "${plan.dailyGoalMinutes} 分钟"
+    }
 }

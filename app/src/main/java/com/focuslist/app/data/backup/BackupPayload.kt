@@ -71,6 +71,8 @@ data class BackupPlan(
     val category: String = "other",
     val colorHex: String = "#4772FA",
     val dailyGoalMinutes: Int = 30,
+    /** 每日目标金额（分，有符号），负数=支出；老备份没有这个字段，按 0 恢复 */
+    val dailyGoalCents: Long = 0,
     val startDate: Long = 0,
     val endDate: Long = 0,
     /** 周几执行掩码，0 表示每天；老备份文件没有这个字段，按每天恢复 */

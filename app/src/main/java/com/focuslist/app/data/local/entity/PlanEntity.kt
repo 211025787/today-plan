@@ -13,6 +13,8 @@ import androidx.room.PrimaryKey
  * @property category 计划分类键，使用 PlanCategory.storageKey，数据库默认 other
  * @property colorHex 计划主题色，格式 "#RRGGBB"，用于卡片色条与进度条
  * @property dailyGoalMinutes 每日目标投入时长（分钟），取值 5-480
+ * @property dailyGoalCents 每日目标金额（分，有符号）：负数=支出、正数=收入，0=不用金额。
+ *   只有「理财」分类会写入它，此时 [dailyGoalMinutes] 不参与计算与展示
  * @property startDate 生效起始日期（当天 0 点时间戳，含）
  * @property endDate 生效截止日期（当天 0 点时间戳，含）
  * @property weekdaysMask 周几执行掩码：bit0=周一 … bit6=周日；0 表示每天
@@ -36,6 +38,7 @@ data class PlanEntity(
     val category: String = "other",
     val colorHex: String = "#4772FA",
     val dailyGoalMinutes: Int = 30,
+    val dailyGoalCents: Long = 0,
     val startDate: Long,
     val endDate: Long,
     val weekdaysMask: Int = 0,

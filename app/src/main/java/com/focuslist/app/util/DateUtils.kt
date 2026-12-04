@@ -1,6 +1,7 @@
 package com.focuslist.app.util
 
 import java.util.Calendar
+import java.util.TimeZone
 
 /**
  * 日期时间工具：统一处理"当天 0 点"等边界换算，避免各模块各自实现导致偏差。
@@ -21,6 +22,38 @@ object DateUtils {
         cal.set(Calendar.SECOND, 0)
         cal.set(Calendar.MILLISECOND, 0)
         return cal.timeInMillis
+    }
+
+    /**
+     * 本地某天的 0 点 → 同一个「日历日」在 UTC 下的 0 点。
+     *
+     * Material3 的 DatePicker 内部按 **UTC 日历日** 取选中项：直接塞本地 0 点
+     * （东八区 12 月 3 日 00:00 = UTC 12 月 2 日 16:00）会被显示成 12 月 2 日，
+     * 点确定又把前一天的毫秒还回来——记账就记到昨天去了。跨时区往返都走这对函数。
+     *
+     * @param localMidnight 本地某天的 0 点（[startOfDay] 的结果）
+     * @return 同一日历日在 UTC 下 0 点的时间戳
+     */
+    fun localDayToUtcDay(localMidnight: Long): Long {
+        val local = Calendar.getInstance().apply { timeInMillis = localMidnight }
+        return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH))
+        }.timeInMillis
+    }
+
+    /**
+     * [localDayToUtcDay] 的反向换算：UTC 某个日历日的 0 点 → 本地那一天的 0 点。
+     *
+     * @param utcMillis DatePicker 返回的 UTC 0 点时间戳
+     * @return 对应本地日期的 0 点时间戳
+     */
+    fun utcDayToLocalDay(utcMillis: Long): Long {
+        val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
+        return Calendar.getInstance().apply {
+            clear()
+            set(utc.get(Calendar.YEAR), utc.get(Calendar.MONTH), utc.get(Calendar.DAY_OF_MONTH))
+        }.timeInMillis
     }
 
     /**

@@ -51,25 +51,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.focuslist.app.ui.common.AppDialog
 import com.focuslist.app.ui.common.sheetGlassColor
+import com.focuslist.app.util.DateUtils
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
 
 /**
  * 日期选择对话框封装。
  *
- * @param initialMillis 初始选中日期时间戳；null 表示今天
+ * 选中项在 Material3 里是按 **UTC 日历日** 算的，这里统一用
+ * [DateUtils.localDayToUtcDay] / [DateUtils.utcDayToLocalDay] 换算，
+ * 保证「打开时停在哪天」「确定后落在哪天」都是本地的同一天。
+ *
+ * @param initialMillis 初始选中日期时间戳（本地 0 点）；null 表示今天
  * @param onDismiss 取消回调
- * @param onConfirm 确认回调，参数为所选日期 0 点时间戳
+ * @param onConfirm 确认回调，参数为所选日期**本地** 0 点时间戳
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DatePickerDialogWrapper(initialMillis: Long?, onDismiss: () -> Unit, onConfirm: (Long) -> Unit) {
-    val state = rememberDatePickerState(initialSelectedDateMillis = initialMillis ?: System.currentTimeMillis())
+    val today = DateUtils.startOfDay(System.currentTimeMillis())
+    val state = rememberDatePickerState(
+        initialSelectedDateMillis = DateUtils.localDayToUtcDay(initialMillis ?: today)
+    )
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(onClick = {
-                state.selectedDateMillis?.let(onConfirm)
+                state.selectedDateMillis?.let { onConfirm(DateUtils.utcDayToLocalDay(it)) }
             }) { Text("确定") }
         },
         dismissButton = {

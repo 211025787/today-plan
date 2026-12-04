@@ -28,6 +28,7 @@ data class CalendarDaySummary(
  * @property percent 该计划当日封顶完成百分比，范围 0..100
  * @property achieved 该计划当日是否达到目标
  * @property seconds 该计划当日累计投入秒数，不为负数
+ * @property goalCents 理财计划的每日目标金额（分，有符号）；非理财为 0
  */
 data class CalendarPlanDayProgress(
     val planId: Long,
@@ -37,7 +38,8 @@ data class CalendarPlanDayProgress(
     val colorHex: String,
     val percent: Int,
     val achieved: Boolean,
-    val seconds: Long
+    val seconds: Long,
+    val goalCents: Long = 0
 )
 
 /**
@@ -71,18 +73,30 @@ data class CalendarPlanSummary(
  * 只保留首页顶部卡片需要的四个桶：运动 / 学习 / 理财 / 其他；
  * 工作、阅读等分类统一归到「其他」，避免顶部一行塞太多列。
  *
+ * **理财桶不按「完成 / 总数」统计**：金额计划没有时长目标，也就没有达不达标，
+ * 硬塞进完成率里只会让整月数字一直是 0。理财改看当月金额合计，
+ * 由 [expenseCents] / [incomeCents] 给出；其余三个桶仍走 [completed] / [total]。
+ *
  * @property category 分类桶
  * @property completed 月内该分类达到目标的计划日数量
  * @property total 月内该分类的有效计划日总数量
+ * @property expenseCents 月内理财计划的支出合计（分，正数）
+ * @property incomeCents 月内理财计划的收入合计（分，正数）
  */
 data class CalendarCategorySummary(
     val category: PlanCategory,
     val completed: Int,
-    val total: Int
+    val total: Int,
+    val expenseCents: Long = 0,
+    val incomeCents: Long = 0
 ) {
     /** 该分类的达标率，0..100。 */
     val percent: Int
         get() = if (total > 0) completed * 100 / total else 0
+
+    /** 该分类是否用金额展示（理财且当月有金额计划）。 */
+    val isMoney: Boolean
+        get() = category == PlanCategory.FINANCE && (expenseCents != 0L || incomeCents != 0L)
 }
 
 /**
@@ -125,7 +139,8 @@ object CalendarSummary {
                 colorHex = plan.colorHex,
                 percent = progressPercent(plan.dailyGoalMinutes, seconds),
                 achieved = isAchieved(plan.dailyGoalMinutes, seconds),
-                seconds = seconds
+                seconds = seconds,
+                goalCents = plan.dailyGoalCents
             )
         }
     }
@@ -176,6 +191,8 @@ object CalendarSummary {
         val totalSeconds = mutableMapOf<Long, Long>()
         val categoryTotals = mutableMapOf<PlanCategory, Int>()
         val categoryCompleted = mutableMapOf<PlanCategory, Int>()
+        val categoryExpense = mutableMapOf<PlanCategory, Long>()
+        val categoryIncome = mutableMapOf<PlanCategory, Long>()
         var progressTotal = 0L
         var completed = 0
         var total = 0
@@ -184,6 +201,22 @@ object CalendarSummary {
             val dayStart = calendar.timeInMillis
             plans.forEach { plan ->
                 if (!PlanSchedule.isActive(plan, dayStart)) {
+                    return@forEach
+                }
+                val planCategory = PlanCategory.fromStorage(plan.category)
+                val moneyCents = if (planCategory == PlanCategory.FINANCE) plan.dailyGoalCents else 0L
+                if (moneyCents != 0L) {
+                    // 理财计划记的是钱：没有时长目标，也就没有「达标 / 未达标」，
+                    // 所以不进完成率的分母和分子，只把当天的金额累进当月收支。
+                    if (moneyCents < 0) {
+                        categoryExpense[PlanCategory.FINANCE] =
+                            (categoryExpense[PlanCategory.FINANCE] ?: 0L) - moneyCents
+                    } else {
+                        categoryIncome[PlanCategory.FINANCE] =
+                            (categoryIncome[PlanCategory.FINANCE] ?: 0L) + moneyCents
+                    }
+                    // 仍然记下生效天数，供「投入最多」排行知道这个月它确实在跑
+                    scheduledDays[plan.id] = (scheduledDays[plan.id] ?: 0) + 1
                     return@forEach
                 }
                 val savedSeconds = logsByPlanAndDay[plan.id to dayStart].orEmpty().sumOf {
@@ -198,7 +231,7 @@ object CalendarSummary {
                 val achieved = isAchieved(plan.dailyGoalMinutes, seconds)
                 progressTotal += progressPercent(plan.dailyGoalMinutes, seconds)
                 total++
-                val bucket = categoryBucket(PlanCategory.fromStorage(plan.category))
+                val bucket = categoryBucket(planCategory)
                 categoryTotals[bucket] = (categoryTotals[bucket] ?: 0) + 1
                 if (achieved) {
                     completed++
@@ -236,7 +269,9 @@ object CalendarSummary {
             CalendarCategorySummary(
                 category = bucket,
                 completed = categoryCompleted[bucket] ?: 0,
-                total = categoryTotals[bucket] ?: 0
+                total = categoryTotals[bucket] ?: 0,
+                expenseCents = categoryExpense[bucket] ?: 0L,
+                incomeCents = categoryIncome[bucket] ?: 0L
             )
         }
         return CalendarMonthSummary(

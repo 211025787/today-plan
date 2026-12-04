@@ -55,6 +55,8 @@ import com.focuslist.app.ui.common.sheetGlassColor
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.parseThemeColor
 import com.focuslist.app.util.DateUtils
+import com.focuslist.app.util.Money
+import com.focuslist.app.util.PlanCategory
 import com.focuslist.app.util.PaceStatus
 import com.focuslist.app.util.PlanDayPoint
 import com.focuslist.app.util.PlanInsight
@@ -113,6 +115,7 @@ data class PlanSheetAction(
  * @param repository 计划仓库（读逐日投入）
  * @param onDismiss 关闭回调
  * @param onTodayMinutesChange 在今日进度条上滑动后提交的新分钟数
+ * @param onTodayAmountChange 理财计划在金额条上滑动后提交的新金额（分，有符号）
  * @param actions 统计页内的操作按钮（空列表则整块不显示）
  * @param hint 操作区下方的一行手势提示；null 则不显示
  */
@@ -125,11 +128,16 @@ fun PlanInsightSheet(
     settingsStore: SettingsStore,
     onDismiss: () -> Unit,
     onTodayMinutesChange: (Int) -> Unit = {},
+    onTodayAmountChange: (Long) -> Unit = {},
     actions: List<PlanSheetAction> = emptyList(),
     hint: String? = null
 ) {
     val today = remember { DateUtils.startOfDay(System.currentTimeMillis()) }
     val planColor = parseThemeColor(plan.colorHex)
+    // 理财看的是钱：这条弹层里所有「分钟 / 达标 / 连续」对它都没意义，
+    // 只留头部、操作区和一条能拖着改的金额条
+    val moneyPlan = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE &&
+        plan.dailyGoalCents != 0L
     var logs by remember(plan.id) { mutableStateOf<List<PlanLogEntity>>(emptyList()) }
     var selectedDate by remember(plan.id) { mutableStateOf<Long?>(null) }
     // 今日进度条正在拖动时的草稿值：拖动时先本地即时跟手，松手再落库，
@@ -194,63 +202,74 @@ fun PlanInsightSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            PlanHeader(plan = plan, color = planColor)
+            PlanHeader(plan = plan, color = planColor, money = moneyPlan)
             PlanActions(actions = actions, hint = hint)
-            if (coach != null && !coachDismissed) {
-                CoachCard(
-                    suggestion = coach,
+            if (moneyPlan) {
+                // 理财：一条能拖着改的金额条，替代「今日时长」那一整套
+                MoneyAmountBlock(
+                    cents = plan.dailyGoalCents,
+                    isRange = plan.startDate != plan.endDate,
                     color = planColor,
-                    onApply = {
-                        val updated = plan.copy(
-                            dailyGoalMinutes = coach.newMinutes ?: plan.dailyGoalMinutes,
-                            weekdaysMask = coach.newMask ?: plan.weekdaysMask,
-                            dayRule = coach.newRule ?: plan.dayRule
-                        )
-                        scope.launch { repository.save(updated) }
-                    },
-                    onDismiss = {
-                        coachDismissed = true
-                        scope.launch { settingsStore.dismissPlanCoach(plan.id, weekKey) }
-                    }
+                    onCommit = onTodayAmountChange
                 )
-            }
-            PaceBlock(pace = pace, color = planColor)
-            insight.today?.let { point ->
-                TodayProgress(
-                    point = point,
+            } else {
+                if (coach != null && !coachDismissed) {
+                    CoachCard(
+                        suggestion = coach,
+                        color = planColor,
+                        onApply = {
+                            val updated = plan.copy(
+                                dailyGoalMinutes = coach.newMinutes ?: plan.dailyGoalMinutes,
+                                weekdaysMask = coach.newMask ?: plan.weekdaysMask,
+                                dayRule = coach.newRule ?: plan.dayRule
+                            )
+                            scope.launch { repository.save(updated) }
+                        },
+                        onDismiss = {
+                            coachDismissed = true
+                            scope.launch { settingsStore.dismissPlanCoach(plan.id, weekKey) }
+                        }
+                    )
+                }
+                PaceBlock(pace = pace, color = planColor)
+                insight.today?.let { point ->
+                    TodayProgress(
+                        point = point,
+                        insight = insight,
+                        color = planColor,
+                        onDragStart = { dragging = true },
+                        onMinutesChange = { minutes -> draftMinutes = minutes },
+                        onCommit = { minutes ->
+                            dragging = false
+                            onTodayMinutesChange(minutes)
+                        }
+                    )
+                }
+                InsightCard(
                     insight = insight,
-                    color = planColor,
-                    onDragStart = { dragging = true },
-                    onMinutesChange = { minutes -> draftMinutes = minutes },
-                    onCommit = { minutes ->
-                        dragging = false
-                        onTodayMinutesChange(minutes)
-                    }
+                    planColor = planColor,
+                    selectedDate = selectedDate,
+                    onSelectDay = { date -> selectedDate = if (selectedDate == date) null else date }
+                )
+                Text(
+                    text = "${insight.totalText} · ${insight.averageText}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            InsightCard(
-                insight = insight,
-                planColor = planColor,
-                selectedDate = selectedDate,
-                onSelectDay = { date -> selectedDate = if (selectedDate == date) null else date }
-            )
-            Text(
-                text = "${insight.totalText} · ${insight.averageText}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
 
 /**
- * 弹层头图：图标 + 名称 + 有效期与每日目标。
+ * 弹层头图：图标 + 名称 + 有效期与目标。
  *
  * @param plan 计划实体
  * @param color 计划主题色
+ * @param money 是否是金额型（理财）计划：这一行改成「支出 ¥200」而不是「每日 30 分钟」
  */
 @Composable
-private fun PlanHeader(plan: PlanEntity, color: Color) {
+private fun PlanHeader(plan: PlanEntity, color: Color, money: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             contentAlignment = Alignment.Center,
@@ -276,12 +295,141 @@ private fun PlanHeader(plan: PlanEntity, color: Color) {
             Text(
                 text = "${sheetRangeFormat.format(Date(plan.startDate))} - " +
                     "${sheetRangeFormat.format(Date(plan.endDate))} · " +
-                    "${PlanSchedule.ruleText(plan)} · 每日 ${plan.dailyGoalMinutes} 分钟",
+                    // 只占一天的计划（理财的一笔账）不必再喊一句「每天」
+                    (if (plan.startDate == plan.endDate) "" else "${PlanSchedule.ruleText(plan)} · ") +
+                    if (money) {
+                        (if (plan.dailyGoalCents < 0) "支出 " else "收入 ") +
+                            Money.format(kotlin.math.abs(plan.dailyGoalCents)).removePrefix("+")
+                    } else {
+                        "每日 ${plan.dailyGoalMinutes} 分钟"
+                    },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
+    }
+}
+
+/** 金额条的最小金额：再怎么拖也留 ¥1，0 会让这条计划退回「按时长」的口径。 */
+private const val MinAmountCents = 100L
+
+/**
+ * 理财计划的「金额条」：一条能拖着改的条，替代时长的今日进度条。
+ *
+ * 理财没有「今天做了多少分钟」，能改的只有这笔账的金额，所以这里给的是
+ * 一条 **0 ~ 2 倍当前金额（至少 ¥100）** 的滑杆：按下或左右拖动即时改数字，
+ * 松手才落库；方向（支出 / 收入）保持不变，拖动只改数值大小。按「元」吸附，
+ * 拖出来不会是一堆 3.47 元这种数。落库后当前值变了，行程会再翻一倍，
+ * 想改得更大就再拖一次——比一次给到 1 亿的行程精确得多。
+ *
+ * @param cents 当前金额（分，有符号：负=支出）
+ * @param isRange 是否是一段日期：影响下面那句说明
+ * @param color 计划主题色
+ * @param onCommit 松手时提交的新金额（分，带原来的方向）
+ */
+@Composable
+private fun MoneyAmountBlock(
+    cents: Long,
+    isRange: Boolean,
+    color: Color,
+    onCommit: (Long) -> Unit
+) {
+    val sign = if (cents < 0) -1L else 1L
+    val current = kotlin.math.abs(cents).coerceAtLeast(MinAmountCents)
+    val maxCents = maxOf(MinAmountCents * 100L, current * 2L)
+    var draft by remember(cents) { mutableStateOf<Long?>(null) }
+    val shown = draft ?: current
+    val fraction = (shown.toFloat() / maxCents).coerceIn(0f, 1f)
+    val commitNow = rememberUpdatedState(onCommit)
+
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "金额",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = (if (cents < 0) "支出 " else "收入 ") + Money.compact(shown),
+                style = MaterialTheme.typography.titleSmall,
+                color = color,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .height(32.dp)
+                .pointerInput(maxCents) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        var last = shown
+                        fun apply(x: Float) {
+                            val raw = (x / size.width.toFloat() * maxCents).toLong()
+                            // 按元吸附，再夹在「至少 ¥1」与行程上限之间
+                            last = ((raw / 100L) * 100L).coerceIn(MinAmountCents, maxCents)
+                            draft = last
+                        }
+                        apply(down.position.x)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            apply(change.position.x)
+                        }
+                        commitNow.value(sign * last)
+                    }
+                }
+        ) {
+            // 轨道
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+            // 已选金额
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth(fraction.coerceAtLeast(0.02f))
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(color)
+            )
+            // 滑块
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = maxWidth * fraction - 10.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(2.dp, color, CircleShape)
+            )
+        }
+        Text(
+            text = "← 在金额条上左右滑动，直接改这笔金额 →",
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+        Text(
+            text = if (isRange) {
+                "这是一段日期，改的是每天都记的这个金额"
+            } else {
+                "只改这一天的金额，松手生效"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp)
+        )
     }
 }
 

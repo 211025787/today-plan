@@ -221,6 +221,32 @@ class TravelViewModel(
     }
 
     /**
+     * 一次加多站（一句话加地点）。
+     *
+     * 必须逐条串行写入：`repository.addStop` 用 `countStops` 现算站点序号，
+     * 多个协程并发进来会读到同一个「已有几站」，落库后 sortIndex 撞车、地图上站点顺序就乱了。
+     *
+     * @param items 地点与停留分钟数，按顺序写入
+     */
+    fun addStops(items: List<Pair<TravelPlace, Int>>) {
+        val tripId = activeId.value
+        if (tripId <= 0L || items.isEmpty()) return
+        viewModelScope.launch {
+            items.forEach { (place, stayMinutes) ->
+                repository.addStop(
+                    tripId = tripId,
+                    name = place.name,
+                    region = place.region,
+                    lat = place.lat,
+                    lon = place.lon,
+                    stayMinutes = stayMinutes,
+                    arrival = null
+                )
+            }
+        }
+    }
+
+    /**
      * 保存站点与它的上一段交通。
      *
      * @param stop 站点

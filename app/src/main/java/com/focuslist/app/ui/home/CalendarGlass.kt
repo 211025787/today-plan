@@ -66,6 +66,7 @@ import com.focuslist.app.util.CalendarCategorySummary
 import com.focuslist.app.util.CalendarMonthSummary
 import com.focuslist.app.util.CalendarPlanDayProgress
 import com.focuslist.app.util.CalendarSummary
+import com.focuslist.app.util.Money
 import com.focuslist.app.util.PlanCategory
 import java.util.Calendar
 
@@ -125,6 +126,14 @@ private val PlanLabelMaxGap = 3.dp
 /** 日期光晕的横向/纵向半径：横向铺得开，纵向收在日期行里，绝不压到下面的进度条上。 */
 private val GlowRadiusX = 18.dp
 private val GlowRadiusY = 6.5.dp
+
+/**
+ * 一个格子里最多画几条进度条。
+ *
+ * 再多的话每行会被压到 11.5dp 以下（字都糊了），同一格里也分不出主次；
+ * 超出的条数收进右上角的「+N」，点进当天就能看全。
+ */
+private const val MaxPlanRows = 5
 
 
 /**
@@ -235,7 +244,10 @@ private fun CompletionRing(percent: Int) {
 }
 
 /**
- * 月度统计卡右侧的单个分类进度：分类图标 + 名称 + "完成 / 总数"。
+ * 月度统计卡右侧的单个分类进度：分类图标 + 名称 + 数值。
+ *
+ * 数值分两种画法：运动 / 学习 / 其他是「完成 / 总数」；**理财看钱**——
+ * 当月支出与收入各一行（`支 ¥1,200` / `收 ¥3,000`），不再显示一个永远为 0 的完成率。
  *
  * @param summary 分类月度统计
  * @param modifier 布局修饰符
@@ -265,22 +277,76 @@ private fun CategoryStat(summary: CalendarCategorySummary, modifier: Modifier = 
         Text(
             text = summary.category.label,
             fontSize = 10.5.sp,
+            // 不写 lineHeight 会继承 bodyLarge 的 24sp 行盒：10.5sp 的小字占掉 24dp，
+            // 理财那两行金额就会被挤出卡片下沿（实测第二行只露出半截）
+            lineHeight = 13.sp,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
             modifier = Modifier.padding(top = 2.dp)
         )
-        Text(
-            text = buildAnnotatedString {
-                withStyle(SpanStyle(color = tint, fontWeight = FontWeight.Bold)) {
-                    append("${summary.completed}")
-                }
-                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
-                    append("/${summary.total}")
-                }
-            },
-            fontSize = 9.5.sp,
-            modifier = Modifier.padding(top = 1.dp)
-        )
+        if (summary.isMoney) {
+            // 深色玻璃上 9sp 小字需要更亮一档才读得清，浅色用稍重的一档
+            val isDark = LocalIsDarkTheme.current
+            val expenseTone = if (isDark) Color(0xFFF2836F) else Color(0xFFD9503C)
+            val incomeTone = if (isDark) Color(0xFF5FCB97) else Color(0xFF2E9E6B)
+            // 只有一边有金额时就只画一行，不占着一个空位写「收 ¥0」
+            if (summary.expenseCents != 0L) {
+                CategoryMoneyLine(
+                    label = "支",
+                    cents = summary.expenseCents,
+                    tone = expenseTone,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+            if (summary.incomeCents != 0L) {
+                CategoryMoneyLine(
+                    label = "收",
+                    cents = summary.incomeCents,
+                    tone = incomeTone,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+        } else {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = tint, fontWeight = FontWeight.Bold)) {
+                        append("${summary.completed}")
+                    }
+                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                        append("/${summary.total}")
+                    }
+                },
+                fontSize = 9.5.sp,
+                modifier = Modifier.padding(top = 1.dp)
+            )
+        }
     }
+}
+
+/**
+ * 统计卡里的一行金额：`支 ¥1,200` / `收 ¥3,000`。
+ *
+ * 分类列只有 70dp 宽，所以金额走 [Money.compact] 的紧凑写法（一万以上压成「万」），
+ * 方向用「支 / 收」一个字加颜色说清，不再叠一个符号。
+ */
+@Composable
+private fun CategoryMoneyLine(
+    label: String,
+    cents: Long,
+    tone: Color,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = tone, fontWeight = FontWeight.Bold)) { append("$label ") }
+            append(Money.compact(cents))
+        },
+        fontSize = 9.sp,
+        lineHeight = 11.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+        modifier = modifier
+    )
 }
 
 /**
@@ -426,9 +492,10 @@ internal fun CalendarGlassDayCell(
                 bottom = DayContentBottom
             )
     ) {
-        // 事项行数完全由格子高度决定：能塞几行就塞几行，直到把格子撑满为止，
-        // 不再固定只画 3 条（以前矮屏会压出格子、高屏又空着一大片）。
-        // 行高在 11.5dp–16dp 之间浮动，余量不足以再放一行（<11.5dp）就留给「+N」。
+        // 事项行数先由格子高度定：能塞几行就塞几行（矮屏少画几行、高屏多画几行），
+        // 但最多 5 条（[MaxPlanRows]）——再多就把行高压到 11.5dp 以下，字开始糊，
+        // 一格里也分不出主次；超出的条数收进右上角的「+N」。
+        // 行高在 11.5dp–18dp 之间浮动，余量不足以再放一行（<11.5dp）就留给「+N」。
         // 注意每行标签自带 gap 的上间距，所以「一行」实际占 行高 + 间距，
         // 算行数时必须用这个组合高度，否则最后一行会被挤出格子底边。
         // 事项行能用的高度 = 格子内容高 - 日期行 - 底部内边距。
@@ -441,7 +508,7 @@ internal fun CalendarGlassDayCell(
         } else {
             (contentHeight / (MinPlanLabelHeight + PlanLabelGap)).toInt()
         }
-        val slots = totalLabels.coerceAtMost(maxRows)
+        val slots = totalLabels.coerceAtMost(minOf(maxRows, MaxPlanRows))
         // 每行该占的完整高度（行高 + 间距）：直接拿格子高度均分，
         // 这样 5 条时刚好从日期行铺到格子底边。以前只按行高上限算，
         // 5 条会剩 8dp 空白堆在格子底下（实测 contentH 93dp、行只占 85dp）。
@@ -499,13 +566,23 @@ internal fun CalendarGlassDayCell(
                 }
                 if (showMore) {
                     Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "+${totalLabels - slots}",
-                        fontSize = 8.sp,
-                        lineHeight = 9.sp,
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(end = 1.dp)
-                    )
+                    // 右上角的「+N」：多出来的几条收在这里。做成一枚小圆角标，
+                    // 免得它和日期、事项标题混成一片同样粗细的小字
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(scheme.onSurface.copy(alpha = if (dark) 0.16f else 0.07f))
+                            .padding(horizontal = 2.5.dp, vertical = 0.5.dp)
+                    ) {
+                        Text(
+                            text = "+${totalLabels - slots}",
+                            fontSize = 8.sp,
+                            lineHeight = 8.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             // 事项标签（计划 + 行程，条数由格子高度决定）
@@ -581,15 +658,27 @@ private fun DayPlanLabel(
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
             modifier = Modifier.weight(1f).padding(start = 2.5.dp)
         )
-        // 行尾完成率：0% 时就是一个灰色的 0，和原来那版一模一样
+        // 行尾：普通计划是当日完成率，理财计划是金额本身
+        //（理财不按时长算，写个 0% 毫无意义；这里直接把 -¥200 / +¥300 摆出来）
+        val financeGoal = progress.category == PlanCategory.FINANCE && progress.goalCents != 0L
         Text(
-            text = progress.percent.toString(),
+            text = if (financeGoal) {
+                Money.format(progress.goalCents, grouped = false)
+            } else {
+                progress.percent.toString()
+            },
             style = LocalTextStyle.current.copy(
                 fontSize = 7.sp,
                 lineHeight = 9.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (financeGoal) {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
