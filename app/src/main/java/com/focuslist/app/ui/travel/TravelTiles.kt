@@ -63,19 +63,20 @@ class TravelTileStore(private val context: Context) {
     /**
      * 读取一张瓦片：内存 → 磁盘 → 网络。
      *
+     * @param layer 底图图层（标准 / 卫星）
      * @param z 缩放级别
      * @param x 瓦片横坐标
      * @param y 瓦片纵坐标
      * @return 瓦片位图；失败返回 null
      */
-    suspend fun load(z: Int, x: Int, y: Int): ImageBitmap? {
-        val key = keyOf(z, x, y)
+    suspend fun load(layer: MapLayer, z: Int, x: Int, y: Int): ImageBitmap? {
+        val key = keyOf(layer, z, x, y)
         images[key]?.let { return it }
         if (key in inFlight || key in failed) return null
         inFlight.add(key)
         try {
             val bitmap = withContext(Dispatchers.IO) {
-                readFromDisk(key) ?: download(z, x, y)?.also { writeToDisk(key, it) }
+                readFromDisk(key) ?: download(layer, z, x, y)?.also { writeToDisk(key, it) }
             }
             if (bitmap == null) {
                 failed.add(key)
@@ -100,14 +101,15 @@ class TravelTileStore(private val context: Context) {
     }
 
     /**
-     * 缓存 key：`z/x/y`。
+     * 缓存 key：`图层/z/x/y`（图层分开存，切换时不会串图）。
      *
+     * @param layer 底图图层
      * @param z 缩放级别
      * @param x 横坐标
      * @param y 纵坐标
      * @return key
      */
-    fun keyOf(z: Int, x: Int, y: Int): String = "$z/$x/$y"
+    fun keyOf(layer: MapLayer, z: Int, x: Int, y: Int): String = "${layer.id}/$z/$x/$y"
 
     /**
      * 内存超过上限时按插入顺序淘汰不可见瓦片。
@@ -175,10 +177,10 @@ class TravelTileStore(private val context: Context) {
      * @param y 纵坐标
      * @return 位图；失败为 null
      */
-    private fun download(z: Int, x: Int, y: Int): ImageBitmap? {
+    private fun download(layer: MapLayer, z: Int, x: Int, y: Int): ImageBitmap? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(TravelTiles.url(z, x, y)).openConnection() as HttpURLConnection
+            connection = URL(TravelTiles.url(layer, z, x, y)).openConnection() as HttpURLConnection
             connection.connectTimeout = 8_000
             connection.readTimeout = 10_000
             connection.instanceFollowRedirects = true
@@ -212,28 +214,52 @@ class TravelTileStore(private val context: Context) {
 }
 
 /**
+ * 底图图层。
+ *
+ * 两种图层用的是**同一套 GCJ-02 切片**，只是 style 参数不同，所以切换时
+ * 不用重算投影、站点与路线也不用挪，纯粹换一张底图。
+ *
+ * @property id 缓存 key 前缀（不同图层分开缓存，来回切不用重新下载）
+ * @property label 按钮上的文案
+ */
+enum class MapLayer(val id: String, val label: String) {
+    /** 标准路网底图（style=8） */
+    NORMAL("road", "标准"),
+
+    /** 卫星影像（style=6） */
+    SATELLITE("sat", "卫星")
+}
+
+/**
  * 瓦片地址与版权信息。
  */
 object TravelTiles {
 
     /** 高德标准底图（GCJ-02 坐标，境外区域为 WGS-84） */
-    private const val AMAP_URL =
+    private const val AMAP_ROAD_URL =
         "https://webrd0%d.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=%d&y=%d&z=%d"
+
+    /** 高德卫星底图：同一套 GCJ-02 切片规则，换成 style=6 即可 */
+    private const val AMAP_SAT_URL =
+        "https://webst0%d.is.autonavi.com/appmaptile?style=6&x=%d&y=%d&z=%d"
 
     /**
      * 拼装瓦片地址。
      *
+     * @param layer 底图图层
      * @param z 缩放级别
      * @param x 横坐标
      * @param y 纵坐标
      * @return 瓦片 URL
      */
-    fun url(z: Int, x: Int, y: Int): String {
+    fun url(layer: MapLayer, z: Int, x: Int, y: Int): String {
         // 四个子域轮询，浏览器与地图 App 都这么做，能明显加快首屏
         val subdomain = ((x + y) % 4 + 4) % 4 + 1
-        return String.format(Locale.US, AMAP_URL, subdomain, x, y, z)
+        val template = if (layer == MapLayer.SATELLITE) AMAP_SAT_URL else AMAP_ROAD_URL
+        return String.format(Locale.US, template, subdomain, x, y, z)
     }
 
-    /** 地图版权说明 */
-    const val ATTRIBUTION = "© 高德地图 · 路线 OSRM"
+    /** 地图版权说明（按图层区分：卫星影像同样是高德的数据） */
+    fun attribution(layer: MapLayer): String =
+        if (layer == MapLayer.SATELLITE) "© 高德卫星影像 · 路线 OSRM" else "© 高德地图 · 路线 OSRM"
 }

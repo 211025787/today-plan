@@ -82,7 +82,7 @@ import java.time.LocalDate
  * 统计页：今日数据、周/月/累计汇总、连续天数与本周柱状图。
  *
  * @param container 依赖容器
- * @param onBack 返回上一页回调（从"我的"进入时由导航栈处理）
+ * @param onBack 返回上一页回调（从"设置"进入时由导航栈处理）
  * @param onOpenAchievements 打开成就殿堂回调
  * @param onOpenMonths 打开月度回顾回调
  */

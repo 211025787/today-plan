@@ -41,9 +41,15 @@ class MoneyTest {
         assertNull(Money.parseCents(".", negative = true))
         assertNull(Money.parseCents("-", negative = true))
         assertNull(Money.parseCents("abc", negative = true))
-        // 0 元没有意义：计划该走时长逻辑，而不是「目标 0 元」
-        assertNull(Money.parseCents("0", negative = true))
-        assertNull(Money.parseCents("0.00", negative = false))
+    }
+
+    @Test
+    fun parse_acceptsZero() {
+        // 理财计划允许把每日额度设成 0（这天不打算花/赚），
+        // 以前 0 会被判成无效输入、保存按钮一直是灰的
+        assertEquals(0L, Money.parseCents("0", negative = true))
+        assertEquals(0L, Money.parseCents("0.00", negative = false))
+        assertEquals(-40L, Money.parseCents("0.4", negative = true))
     }
 
     @Test

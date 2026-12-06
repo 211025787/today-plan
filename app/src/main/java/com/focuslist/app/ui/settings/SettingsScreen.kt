@@ -1,12 +1,19 @@
 package com.focuslist.app.ui.settings
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -23,21 +30,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.focuslist.app.AppContainer
+import com.focuslist.app.R
 import com.focuslist.app.data.prefs.TravelPrefs
 import com.focuslist.app.ui.common.GlassCard
 import com.focuslist.app.ui.theme.ThemeColors
 import com.focuslist.app.util.BackupHealth
 
 /**
- * 「我的」页：只放入口，具体设置在各自的子页面里。
+ * 开源地址：设置页「关于」里点一下就用系统浏览器打开。
+ */
+private const val GITHUB_URL = "https://github.com/211025787/today-plan"
+
+/**
+ * 「设置」页：只放入口，具体设置在各自的子页面里。
  *
  * 每一项都是一行「图标 + 名称 + 当前状态摘要」，一眼能看出现在是什么配置，
  * 点进去再改——设置项变多以后不会再挤成一大张卡片。
@@ -67,6 +84,7 @@ fun SettingsScreen(
     }
 
     // 从子页面返回时重读一遍只在页面外维护的状态（例如高德 Key）
+    val uriHandler = LocalUriHandler.current
     val travelPrefs = remember { TravelPrefs(context) }
     var resumeTick by remember { mutableStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -123,7 +141,7 @@ fun SettingsScreen(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text("我的", style = MaterialTheme.typography.headlineMedium) },
+                title = { Text("设置", style = MaterialTheme.typography.headlineMedium) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
         }
@@ -152,7 +170,23 @@ fun SettingsScreen(
                             modifier = Modifier.padding(top = 2.dp)
                         )
                     }
-                    Text("🍅", style = MaterialTheme.typography.headlineSmall)
+                    // 应用自己的启动图标：自适应图标是 <adaptive-icon>，painterResource 不支持，
+                    // 所以拆成「暖棕底 + 日轮前景」自己拼，跟桌面上的图标是同一套形状与配色
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF1C1714))
+                    ) {
+                        // 前端矢量是 108dp 画布、主体只占中间 42dp，直接铺满会显得很小；
+                        // 放大到 54dp 再让 Box 裁掉四周留白，主体才接近桌面图标那种占比
+                        Image(
+                            painter = painterResource(R.drawable.ic_launcher_foreground),
+                            contentDescription = null,
+                            modifier = Modifier.size(54.dp)
+                        )
+                    }
                 }
             }
 
@@ -184,6 +218,24 @@ fun SettingsScreen(
                             "只有旅游规划的地图底图、真实路线与地点搜索按需联网。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    // 开源地址：点一下用系统浏览器打开
+                    Text(
+                        text = "GitHub · 211025787/today-plan",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { runCatching { uriHandler.openUri(GITHUB_URL) } }
+                            .padding(vertical = 2.dp)
+                    )
+                    Text(
+                        text = "源码公开，欢迎提交 issue 与建议。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
             }

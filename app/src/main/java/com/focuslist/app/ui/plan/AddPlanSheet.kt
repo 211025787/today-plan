@@ -1,5 +1,11 @@
 package com.focuslist.app.ui.plan
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,13 +35,16 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.ui.graphics.SolidColor
 import com.focuslist.app.ui.common.DateRangePickerDialogWrapper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -53,8 +62,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focuslist.app.data.local.entity.PlanEntity
@@ -73,6 +85,8 @@ import com.focuslist.app.util.PlanAdvice
 import com.focuslist.app.util.PlanCategory
 import com.focuslist.app.util.PlanTemplate
 import com.focuslist.app.util.PlanTemplates
+import com.focuslist.app.util.QuickPlanDraft
+import com.focuslist.app.util.QuickPlanParser
 import com.focuslist.app.util.WeekdayMask
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -113,10 +127,21 @@ private const val MODE_WORKDAY = 2
 /** 执行规则选项：仅休息日（含法定节假日） */
 private const val MODE_REST = 3
 
+/** 一句话示例：输入框为空时横排展示，点一下直接填进去 */
+private val QUICK_SAMPLES = listOf(
+    "每天读书 30 分钟 📚 到年底",
+    "工作日 健身 45 分钟 💪 坚持 30 天",
+    "每周一三五 跑步 20 分钟 🏃"
+)
+
 /**
- * 添加计划底部弹层：名称、图标、颜色、每日目标时长、生效日期范围、重复规则。
+ * 添加计划底部弹层：一句话快速填写 + 名称、图标、颜色、每日目标时长、生效日期范围、重复规则。
  *
- * 顶部是模板条：点一下把名称 / 图标 / 配色 / 时长 / 区间一次性填好；
+ * 顶部是「一句话填写」：一行文字（如「每天读书 30 分钟 📚 到年底」）即时解析成
+ * 名称 / 图标 / 配色 / 分类 / 时长 / 区间 / 重复规则填进下面的表单，之后仍可逐项微调；
+ * 解析全在本地（[QuickPlanParser]），不联网，输入框右侧可语音。
+ *
+ * 模板条：点一下把名称 / 图标 / 配色 / 时长 / 区间一次性填好；
  * 保存后这套配置会被自动记住，下次直接复用。
  *
  * 「重复」区决定这个计划落在范围里的哪些日子：每天、自选周几（可多选）、
@@ -138,6 +163,9 @@ fun AddPlanSheet(
     onRemember: (PlanTemplate) -> Unit = {},
     onDeleteTemplate: (PlanTemplate) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    // 「今天」0 点：默认区间与一句话里的相对日期（今天 / 明天 / 到年底）都按它算
+    val today = remember { DateUtils.startOfDay(System.currentTimeMillis()) }
     var title by remember { mutableStateOf("") }
     var icon by remember { mutableStateOf(PlanIconPool.first()) }
     var colorHex by remember { mutableStateOf(PlanColorPool.first()) }
@@ -147,13 +175,55 @@ fun AddPlanSheet(
     var moneyText by remember { mutableStateOf("") }
     var moneyExpense by remember { mutableStateOf(true) }
     // 默认生效范围：今天起 30 天
-    var startDate by remember { mutableStateOf(DateUtils.startOfDay(System.currentTimeMillis())) }
-    var endDate by remember { mutableStateOf(DateUtils.startOfDay(System.currentTimeMillis()) + 30 * DateUtils.DAY_MILLIS) }
+    var startDate by remember { mutableStateOf(today) }
+    var endDate by remember { mutableStateOf(today + 30 * DateUtils.DAY_MILLIS) }
     // 理财只记一天，不需要范围：默认今天，选完直接把起止都落在这天
-    var financeDate by remember { mutableStateOf(DateUtils.startOfDay(System.currentTimeMillis())) }
+    var financeDate by remember { mutableStateOf(today) }
     // 重复规则：默认每天都做，与升级前的老计划一致
     var ruleMode by remember { mutableIntStateOf(MODE_EVERY) }
     var weekdaysMask by remember { mutableIntStateOf(WeekdayMask.NONE) }
+    // 一句话填写的原文；为空时表单保持不动，不会把已填好的内容清掉
+    var quickInput by remember { mutableStateOf("") }
+
+    /**
+     * 把一句话解析结果填进表单。名称 / 图标 / 配色 / 分类 / 时长 / 区间 / 重复一次到位，
+     * 没写出标题（空串、纯符号）时什么都不动。
+     */
+    fun applyQuick(draft: QuickPlanDraft) {
+        if (!draft.hasTitle()) return
+        title = draft.title
+        // 解析器给的是 emoji：能对上矢量图标池就存 key，对不上仍按 emoji 存（渲染有兜底）
+        icon = PlanIconOptions.firstOrNull { it.emoji == draft.icon }?.key ?: draft.icon
+        colorHex = PlanColorPool[QuickPlanParser.colorIndex(draft.title, PlanColorPool.size)]
+        category = PlanCategory.fromAdvice(PlanAdvice.suggest(draft.title)?.category)
+        goalMinutes = draft.dailyGoalMinutes
+        startDate = draft.startDate
+        endDate = draft.endDate
+        weekdaysMask = draft.weekdaysMask
+        ruleMode = when {
+            draft.dayRule == DayRule.WORKDAY -> MODE_WORKDAY
+            draft.dayRule == DayRule.REST_DAY -> MODE_REST
+            draft.weekdaysMask != WeekdayMask.NONE && draft.weekdaysMask != WeekdayMask.ALL -> MODE_PICK
+            else -> MODE_EVERY
+        }
+    }
+
+    /** 一句话输入变化：记住原文并即时解析填表 */
+    fun onQuickInput(raw: String) {
+        quickInput = raw
+        if (raw.isNotBlank()) applyQuick(QuickPlanParser.parse(raw, today))
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { onQuickInput(it) }
+        }
+    }
 
     // 日期选择器目标：true 改开始，false 改结束
     var showDatePicker by remember { mutableStateOf(false) }
@@ -217,9 +287,98 @@ fun AddPlanSheet(
                 style = MaterialTheme.typography.titleMedium
             )
 
+            // 一句话填写：⚡ 玻璃输入框 + 语音按钮，边打边把下面整张表单填好；
+            // 清空输入不动表单，免得手改过的内容被一句话的「空」冲掉
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(fieldGlassFill())
+                    .border(1.dp, fieldGlassBorder(), RoundedCornerShape(16.dp))
+                    .padding(start = 14.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Bolt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (quickInput.isEmpty()) {
+                        Text(
+                            text = "一句话填写：每天读书 30 分钟 📚 到年底",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = quickInput,
+                        onValueChange = { onQuickInput(it) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                            )
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "说出计划，如：每天读书 30 分钟")
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                            .onFailure {
+                                Toast.makeText(context, "没有可用的语音识别", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                ) {
+                    Icon(
+                        Icons.Default.Mic,
+                        contentDescription = "语音输入",
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
+                    )
+                }
+            }
+            // 还没写时给三条示例：不知道能怎么写就点一下，填进去再改
+            if (quickInput.isEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    QUICK_SAMPLES.forEach { sample ->
+                        Text(
+                            text = sample,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                .clickable { onQuickInput(sample) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
             PlanTemplateBar(
                 templates = templates,
                 onPick = { template ->
+                    // 模板是另一套「一键填入」：清掉一句话原文，表单以模板为准
+                    quickInput = ""
                     title = template.title
                     icon = if (template.icon in PlanIconPool) template.icon else PlanIconPool.first()
                     colorHex = template.colorHex

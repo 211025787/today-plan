@@ -1,4 +1,4 @@
-﻿package com.focuslist.app.ui.home
+package com.focuslist.app.ui.home
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -136,7 +136,6 @@ import com.focuslist.app.ui.note.DayNotePreviewCard
 import com.focuslist.app.ui.plan.AddPlanSheet
 import com.focuslist.app.ui.plan.PlanInsightSheet
 import com.focuslist.app.ui.plan.PlanSheetAction
-import com.focuslist.app.ui.plan.QuickPlanSheet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -363,7 +362,6 @@ fun CalendarHomeScreen(
 
     // 添加计划/备注弹层
     var showAddPlan by remember { mutableStateOf(false) }
-    var showQuickPlan by remember { mutableStateOf(false) }
     // 新建旅游规划弹层
     var showNewTrip by remember { mutableStateOf(false) }
     // 收工小结弹层
@@ -420,7 +418,7 @@ fun CalendarHomeScreen(
     var deleteConfirmBatch by remember { mutableStateOf(false) }
     // 按日期范围删除计划对话框
     var showRangeDelete by remember { mutableStateOf(false) }
-    // 计划模板：添加计划与一句话建计划共用，点一下即可复用
+    // 计划模板：添加计划弹层用（一句话填写与手动表单共用），点一下即可复用
     val templates by container.settingsStore.planTemplates.collectAsState(initial = emptyList())
     /** 记住一条模板 */
     val rememberTemplate: (PlanTemplate) -> Unit = { template ->
@@ -552,16 +550,10 @@ fun CalendarHomeScreen(
                                         title = "新建",
                                         items = listOf(
                                             FabMenuItem(
-                                                icon = "⚡",
-                                                label = "一句话建计划",
-                                                subtitle = "说清要做什么，自动填好",
-                                                tone = FabItemTone.PRIMARY,
-                                                onClick = { showQuickPlan = true }
-                                            ),
-                                            FabMenuItem(
                                                 icon = "📋",
                                                 label = "添加计划",
-                                                subtitle = "名称、分类、目标、重复规则",
+                                                subtitle = "一句话自动填好，也可手动设置",
+                                                tone = FabItemTone.PRIMARY,
                                                 onClick = { showAddPlan = true }
                                             ),
                                             FabMenuItem(
@@ -889,7 +881,7 @@ fun CalendarHomeScreen(
                             val totalSec = viewModel.daySecondsOf(state, plan.id, day)
                             // 理财看的是金额，没有「进度落后几天」这回事：
                             // 它的投入永远是 0 秒，硬算只会天天挂一个「落后 N 天」
-                            val moneyPlan = plan.dailyGoalCents != 0L &&
+                            val moneyPlan =
                                 PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE
                             val paceText = if (day == todayStart && !moneyPlan) {
                                 val allSec = (planTotals[plan.id] ?: 0L) +
@@ -916,7 +908,19 @@ fun CalendarHomeScreen(
                                 // 秒表只对「今天」累计：看历史日期时不该显示「计时中」
                                 // 却给一个不会跳动的 00:00
                                 running = day == todayStart && state.timers[plan.id]?.running == true,
-                                paceText = paceText
+                                paceText = paceText,
+                                todayAmountCents = state.monthLogs
+                                    .firstOrNull { it.planId == plan.id && it.date == day }
+                                    ?.amountCents ?: 0L,
+                                // 只有过去的日子读快照；今天及以后用计划当前目标，
+                                // 这样改完目标当场就能在今天的卡片上看到
+                                goalMinutes = if (day < todayStart) {
+                                    state.monthLogs
+                                        .firstOrNull { it.planId == plan.id && it.date == day }
+                                        ?.goalMinutes?.takeIf { it > 0 } ?: plan.dailyGoalMinutes
+                                } else {
+                                    plan.dailyGoalMinutes
+                                }
                             )
                         }
                         val tripCards = dayTrips.map {
@@ -1076,20 +1080,6 @@ fun CalendarHomeScreen(
         )
     }
 
-    // 一句话建计划弹层：解析结果直接落库
-    if (showQuickPlan) {
-        QuickPlanSheet(
-            templates = templates,
-            onDismiss = { showQuickPlan = false },
-            onRemember = rememberTemplate,
-            onDeleteTemplate = forgetTemplate,
-            onSave = { plan ->
-                scope.launch { container.planRepository.save(plan) }
-                showQuickPlan = false
-            }
-        )
-    }
-
     // 新建旅游规划弹层：填标题 + 起止日期，创建空行程后跳旅游规划页
     if (showNewTrip) {
         NewTripDialog(
@@ -1114,8 +1104,8 @@ fun CalendarHomeScreen(
         val closeSheet = { insightPlan = null }
         // 理财是「记一笔账」：存模板只存「每天几分钟」，导出日历也只会写成
         // 「记账 · 每天 30 分钟」，对它都是错的口径，所以只留删除
-        val moneySheet = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE &&
-            plan.dailyGoalCents != 0L
+        // 同上：额度 0 也算理财，否则详情面板会退回"每天几分钟"的口径
+        val moneySheet = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE
         PlanInsightSheet(
             plan = plan,
             todaySeconds = viewModel.daySecondsOf(
@@ -1127,7 +1117,21 @@ fun CalendarHomeScreen(
             settingsStore = container.settingsStore,
             onDismiss = closeSheet,
             onTodayMinutesChange = { minutes -> viewModel.setTodayMinutes(plan.id, minutes) },
+            todayAmountCents = state.monthLogs
+                .firstOrNull {
+                    it.planId == plan.id &&
+                        it.date == DateUtils.startOfDay(System.currentTimeMillis())
+                }?.amountCents ?: 0L,
+            // 只有历史日期用快照；今天看的是计划当前目标
+            dayGoalMinutes = state.monthLogs
+                .firstOrNull {
+                    val day = state.selectedDay
+                        ?: DateUtils.startOfDay(System.currentTimeMillis())
+                    it.planId == plan.id && it.date == day &&
+                        day < DateUtils.startOfDay(System.currentTimeMillis())
+                }?.goalMinutes ?: 0,
             onTodayAmountChange = { cents -> viewModel.setDailyAmount(plan.id, cents) },
+            onPlanAmountGoalChange = { cents -> viewModel.setPlanAmountGoal(plan.id, cents) },
             actions = buildList {
                 if (!moneySheet) {
                     add(
@@ -1323,6 +1327,20 @@ private fun DayCellHome(
         plans = plans,
         trips = trips,
         secondsByPlan = secondsByPlan,
+        amountByPlan = remember(state.monthLogs, dayStart) {
+            state.monthLogs.filter { it.date == dayStart }
+                .associate { it.planId to it.amountCents }
+        },
+        goalByPlan = remember(state.monthLogs, dayStart) {
+            // 快照只认"过去"：今天和以后一律跟计划当前目标走，
+            // 否则今天有记录时也会被旧快照钉住，改目标当场看不到效果
+            if (dayStart < DateUtils.startOfDay(System.currentTimeMillis())) {
+                state.monthLogs.filter { it.date == dayStart && it.goalMinutes > 0 }
+                    .associate { it.planId to it.goalMinutes }
+            } else {
+                emptyMap()
+            }
+        },
         onClick = onClick,
         modifier = modifier
     )
@@ -2808,7 +2826,7 @@ private fun android.content.Context.findActivity(): androidx.activity.ComponentA
  */
 private fun planGoalLabel(plan: PlanEntity): String {
     val finance = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE
-    return if (finance && plan.dailyGoalCents != 0L) {
+    return if (finance) {
         Money.format(plan.dailyGoalCents)
     } else {
         "${plan.dailyGoalMinutes} 分钟"

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -257,6 +260,10 @@ fun TravelScreen(
         }
     }
 
+    // 底图图层：标准路网 / 卫星影像。两种图层共用同一套 GCJ-02 切片，
+    // 切换时站点与路线一根都不动，只是换一张底图
+    var mapLayer by rememberSaveable { mutableStateOf(MapLayer.NORMAL) }
+
     // 旅游地图页只是一个普通的全屏页面：进出过渡由 NavHost 的转场负责，
     // 自身不做跟手位移、不画「上一页」，也不依赖任何下层透出。
     Box(
@@ -273,6 +280,7 @@ fun TravelScreen(
             color = tripColor,
             state = mapState,
             tiles = tileStore,
+            layer = mapLayer,
             picking = picking,
             bottomInset = 206.dp,
             onStopClick = { stop -> sheet = TravelSheet.Stop(StopTarget.Existing(stop.id), false) },
@@ -377,12 +385,23 @@ fun TravelScreen(
                     if (plan.hasTrip) picking = !picking else sheet = TravelSheet.Library
                 }
             )
-            AnimatedVisibility(
-                visible = picking,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.onSizeChanged { hintPx = it.height }
-            ) {
+            // 「点按地图选点」提示 / 「一句话加地点」都和底图切换并排一行：
+            // 左右各占一头，垂直方向只增一行 —— 否则那句话会被胶囊挤到第三行去
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // 内容层占满整行、在其中居中 —— 这样「一句话加地点」落在屏幕正中，
+                // 不会被右边的胶囊挤偏；胶囊用 CenterEnd 叠上去，两者横向本来就不碰
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                // 显式点名 AnimatedVisibility：这里在 Row 作用域内，不写全名会被解析成
+                // RowScope 那个重载，编译器会因为隐式接收者冲突直接报错
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = picking,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.onSizeChanged { hintPx = it.height }
+                ) {
                 // 提示条要跟着搜索条一起水平居中：AnimatedVisibility 只按内容宽度摆，
                 // 外面不套一层满宽的居中 Box 就会贴在左边
                 Box(
@@ -427,6 +446,34 @@ fun TravelScreen(
                     }
                 }
             }
+                }
+                // 底图切换：标准 / 卫星，叠在这一行的右端
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+                        .padding(2.dp)
+                ) {
+                    MapLayer.entries.forEach { layer ->
+                        val active = layer == mapLayer
+                        Text(
+                            text = layer.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (active) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) tripColor.copy(alpha = 0.20f) else Color.Transparent)
+                                .clickable { mapLayer = layer }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // 地图右侧的缩放 / 总览（空态时隐藏，避免压住居中的引导卡片）
@@ -435,14 +482,17 @@ fun TravelScreen(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.End
             ) {
                 GlassCircleButton(Icons.Default.Add, "放大") { mapState.zoomBy(1.6f) }
                 GlassCircleButton(Icons.Default.Remove, "缩小") { mapState.zoomBy(1f / 1.6f) }
                 GlassCircleButton(Icons.Default.Public, "显示全部地点") {
                     mapState.fit(
                         points = plan.stops.map { Gcj02.fromWgs(it.lat, it.lon) },
-                        topPx = with(density) { 184.dp.toPx() },
+                        // 顶栏高度是量出来的：底图切换挪上来之后顶栏高了一行，
+                        // 写死 184dp 会让最北边那一站被标题卡压住
+                        topPx = topBarPx.toFloat().coerceAtLeast(with(density) { 184.dp.toPx() }),
                         bottomPx = with(density) { 248.dp.toPx() },
                         sidePx = with(density) { 92.dp.toPx() }
                     )
@@ -778,10 +828,12 @@ private fun TripHeaderCard(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(66.dp)
+            // 高度跟着内容走：三行文字 + 上下 4dp，别再固定 62dp ——
+            // 固定高度时那点余量全堆在文字块上方，看着就是「标题离卡片上沿太远」
+            .heightIn(min = 52.dp)
             .glass(cornerRadius = 22.dp, fillAlpha = 0.90f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -793,14 +845,22 @@ private fun TripHeaderCard(
             Text(trip?.emoji ?: "🏔", fontSize = 21.sp)
         }
         Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        // 文字块顶对齐（emoji 仍垂直居中）：三行从卡片上沿往下排，
+        // 行与行之间用 lineHeight 收紧，不要靠 padding 留空
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .align(Alignment.Top)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "旅行规划",
                     style = MaterialTheme.typography.labelSmall,
                     color = color,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.2.sp
+                    letterSpacing = 1.2.sp,
+                    // 行高压到字高附近：默认行高会在小标和标题之间留出一道空当
+                    lineHeight = 11.sp
                 )
                 if (trip != null && startText.isNotEmpty()) {
                     Spacer(modifier = Modifier.weight(1f))
@@ -830,13 +890,19 @@ private fun TripHeaderCard(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // 标题上提 3dp：titleMedium 的字形上方本来就带一截空白，
+            // 行高收到 20sp 之后那截空白还在，只能靠位移把它和上面的小标贴紧
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.offset(y = (-3).dp)
+            ) {
                 Text(
                     text = trip?.title ?: "还没有行程",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    lineHeight = 20.sp,
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 Icon(
@@ -853,7 +919,8 @@ private fun TripHeaderCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 13.sp
             )
         }
     }

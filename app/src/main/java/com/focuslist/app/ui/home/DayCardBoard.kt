@@ -160,7 +160,11 @@ data class DayPlanCardData(
     val plan: PlanEntity,
     val todaySec: Long,
     val running: Boolean,
-    val paceText: String?
+    val paceText: String?,
+    /** 理财计划当天实际记下的金额（分）；非理财恒为 0 */
+    val todayAmountCents: Long = 0L,
+    /** 那天记录里的目标时长快照；0 表示回落到计划当前目标 */
+    val goalMinutes: Int = 0
 )
 
 /**
@@ -229,7 +233,7 @@ fun DayCardBoard(
     val tripLayoutNow = rememberUpdatedState(onTripLayout)
 
     // 数据库里的尺寸/坐标 → 算法占位。cardCols/cardRows 为 0 的旧数据用 cardSize 兜底；
-    // 超出 1..4 的脏数据由 pack 里的 normalize 夹回去。
+    // 超出 1..4 的脏数据由 pack 里的 normalize 夹回去。z 一起带进去：pack 落位时最近挪过的卡先占位。
     val boxes = remember(plans, trips) {
         buildList {
             plans.forEach { data ->
@@ -241,7 +245,8 @@ fun DayCardBoard(
                         cols = if (plan.cardCols > 0) plan.cardCols else legacyCols(plan.cardSize),
                         rows = if (plan.cardRows > 0) plan.cardRows else legacyRows(plan.cardSize),
                         x = plan.cardX,
-                        y = plan.cardY
+                        y = plan.cardY,
+                        z = plan.cardZ
                     )
                 )
             }
@@ -254,7 +259,8 @@ fun DayCardBoard(
                         cols = if (trip.cardCols > 0) trip.cardCols else legacyCols(trip.cardSize),
                         rows = if (trip.cardRows > 0) trip.cardRows else legacyRows(trip.cardSize),
                         x = trip.cardX,
-                        y = trip.cardY
+                        y = trip.cardY,
+                        z = trip.cardZ
                     )
                 )
             }
@@ -277,6 +283,9 @@ fun DayCardBoard(
 
     // 旧卡 / 新卡第一次出现：自动补位并写回，从此位置固定；
     // 超出 1–4 格的脏数据由 normalize 夹回去，这里负责把夹过的结果写回数据库。
+    // **只写这两种**：没摆过（-1）和出界。被别的卡挤开后的让位坐标不写库——
+    // 那是「今天的卡片集合」算出来的，换到没有那张卡的日期就成了空洞
+    // （「拖了一张只有当天才有的卡到第一格，别的日期第一格空着」）；让位交给 pack 每天在视图里算。
     // 但**落库还没追平**时绝不写回：逐张 UPDATE 会让 Room 发射若干中间态，
     // pack 拿到半新半旧的板子会重新「往上收」，autoplace 再把这份整理结果
     // 写进库，用户的布局就被永久改掉了——这正是「松手后其它卡自动整理」。
@@ -286,8 +295,8 @@ fun DayCardBoard(
         plans.forEach { data ->
             val plan = data.plan
             val box = packedByKey["p${plan.id}"] ?: return@forEach
-            // 位置和 pack 算出来的不一致（没摆过、或历史重叠被往下让过）就写回
-            val needsPlace = plan.cardX != box.x || plan.cardY != box.y
+            val needsPlace = plan.cardX < 0 || plan.cardY < 0 ||
+                plan.cardX + box.cols > CardBoard.COLUMNS
             val needsShape = plan.cardCols > 0 &&
                 (plan.cardCols != box.cols || plan.cardRows != box.rows)
             if (needsPlace || needsShape) {
@@ -300,7 +309,8 @@ fun DayCardBoard(
         trips.forEach { data ->
             val trip = data.trip
             val box = packedByKey["t${trip.id}"] ?: return@forEach
-            val needsPlace = trip.cardX != box.x || trip.cardY != box.y
+            val needsPlace = trip.cardX < 0 || trip.cardY < 0 ||
+                trip.cardX + box.cols > CardBoard.COLUMNS
             val needsShape = trip.cardCols > 0 &&
                 (trip.cardCols != box.cols || trip.cardRows != box.rows)
             if (needsPlace || needsShape) {
@@ -349,15 +359,6 @@ fun DayCardBoard(
     val spacingPx = with(density) { spacing.toPx() }
 
     fun boxKeyOf(box: CardBox): String = if (box.trip) "t${box.key}" else "p${box.key}"
-
-    // 卡片 z 序同样放进 State：旧组合的函数不该按旧 cardZ 写回
-    val zNow = remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    SideEffect {
-        zNow.value =
-            plans.associate { "p${it.plan.id}" to it.plan.cardZ } +
-                trips.associate { "t${it.trip.id}" to it.trip.cardZ }
-    }
-    fun zOf(box: CardBox): Long = zNow.value[boxKeyOf(box)] ?: 0L
 
     fun commitOne(box: CardBox, z: Long) {
         pending = pending + (boxKeyOf(box) to box)
@@ -462,30 +463,19 @@ fun DayCardBoard(
     fun settle(anchor: CardBox) {
         val base = gestureBase ?: effectiveNow.value
         val arranged = CardBoard.arrange(base, anchor)
-        val changed = arranged.indices.filter { arranged[it] != base[it] }
-        if (changed.isEmpty()) return
+        val anchorId = boxKeyOf(anchor)
+        val anchorFinal = arranged.firstOrNull { boxKeyOf(it) == anchorId } ?: anchor
+        val anchorBefore = base.firstOrNull { boxKeyOf(it) == anchorId }
         // 预览里被挤开的卡先用乐观值顶住。resetGesture 会立刻把 pushed 清空，
         // 这些卡若只依赖 DB 就会先弹回旧位置、等逐张写库完成再滑回来——
         // 用户看到的「松手瞬间其它卡突然自动整理一下」就是这段空窗。
         pending = pending + pushed + arranged.associateBy { boxKeyOf(it) }
-        val anchorId = boxKeyOf(anchor)
-        // 先写被挤走的卡，最后写锚点卡：锚点拿到最新时间戳，整理完仍在最上层。
-        // 只有锚点允许改规格；邻居只改位置，规格一律沿用手势开始时的 DB 值。
-        // arrange 理论上不动尺寸，但只要中间任何一帧基准不干净，把 arranged 的
-        // 规格写回去就会让「没被碰过的卡」尺寸突变一次（且写进库后就成了永久值）。
-        changed.filter { boxKeyOf(arranged[it]) != anchorId }
-            .forEach { index ->
-                val moved = arranged[index]
-                val original = base.getOrNull(index)
-                val safe = if (original != null && boxKeyOf(original) == boxKeyOf(moved)) {
-                    moved.copy(cols = original.cols, rows = original.rows)
-                } else {
-                    moved
-                }
-                commitOne(safe, zOf(safe))
-            }
-        changed.firstOrNull { boxKeyOf(arranged[it]) == anchorId }
-            ?.let { commitOne(arranged[it], System.currentTimeMillis()) }
+        if (anchorBefore == anchorFinal) return
+        // **只落库锚点，邻居一格都不写**。
+        // 邻居的让位是「这张卡在的时候」算出来的坐标：一写进库，换到没有这张卡的日期，
+        // 那些卡就照着一份不存在的布局往下排，第一个位置空出来、整版也歪掉。
+        // 让位只发生在视图里（pack 用同一套 settled 规则重算），所以每个日期各自紧凑。
+        commitOne(anchorFinal, System.currentTimeMillis())
     }
 
     fun startMove(box: CardBox) {
@@ -1186,7 +1176,8 @@ private fun PlanFace(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val w = maxWidth
         val h = maxHeight
-        val goalSec = plan.dailyGoalMinutes * 60L
+        // 按那一天的快照算：改过目标之后，历史卡片仍按当时的 30 分钟判定
+        val goalSec = (data.goalMinutes.takeIf { it > 0 } ?: plan.dailyGoalMinutes) * 60L
         val todaySec = data.todaySec.coerceAtLeast(0L)
         val percent = if (goalSec > 0) {
             (todaySec.toFloat() / goalSec.toFloat() * 100f).roundToInt()
@@ -1196,22 +1187,26 @@ private fun PlanFace(
         val remain = goalSec - todaySec
         // 理财计划的目标是钱不是时间：卡片主数值、目标行都换成金额，
         // 否则一张"记账"卡片顶着 00:00 和一个开始计时按钮，怎么读都不对
-        val financeCents = plan.dailyGoalCents.takeIf {
-            PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE && it != 0L
-        }
-        val remainText = if (remain >= 0) "剩 ${clock(remain)}" else "超 ${clock(-remain)}"
-        val elapsedText = financeCents?.let { Money.format(it) } ?: clock(todaySec)
-        val goalText = if (financeCents != null) {
-            // 单日的一笔就写「支出 ¥200」；老的范围型理财计划仍按「每日」读更准确
-            val scope = if (plan.startDate == plan.endDate) "" else "每日"
-            scope + (if (financeCents < 0) "支出 " else "收入 ") +
-                Money.format(kotlin.math.abs(financeCents)).removePrefix("+")
+        // 理财卡只看分类：额度设成 0 也要按金额显示「支出 ¥0」，
+        // 不能因为 0 就掉回时钟口径（那会变成 00:00 + 开始计时）
+        val finance = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE
+        // 主数值是「今天实际记了多少」，目标写在下面一行——两者不是同一个数
+        val elapsedText = if (finance) {
+            Money.format(data.todayAmountCents)
         } else {
-            "目标 ${clock(goalSec)} · $remainText"
+            clock(todaySec)
+        }
+        val goalText = if (finance) {
+            val goal = plan.dailyGoalCents
+            val scope = if (plan.startDate == plan.endDate) "" else "每日"
+            scope + (if (goal < 0) "支出 " else "收入 ") +
+                Money.format(kotlin.math.abs(goal)).removePrefix("+")
+        } else {
+            "目标 ${clock(goalSec)} · " + if (remain >= 0) "剩 ${clock(remain)}" else "超 ${clock(-remain)}"
         }
         val accent = parseThemeColor(plan.colorHex)
         // 理财卡不显示完成率：金额目标没有「今天完成了百分之多少」这回事
-        val percentLabel = if (financeCents != null) "" else "$percent%"
+        val percentLabel = if (finance) "" else "$percent%"
 
         // 信息层级只看「占几格」，绝不用 dp 阈值：系统把「显示大小」调大后
         // density 变大、一格换算出的 dp 变小，那些 w >= 96.dp 之类的开关会
@@ -1389,7 +1384,7 @@ private fun PlanFace(
                         )
                         ProgressBar(percent = percent, color = accent)
                     }
-                    if (!manageMode && financeCents == null) {
+                    if (!manageMode && !finance) {
                         Spacer(modifier = Modifier.width(10.dp))
                         TimerBar(
                             running = data.running,
@@ -1500,7 +1495,7 @@ private fun PlanFace(
                     )
                     // 1×1：按钮直接并进这一行右侧，省掉底部一整行，内容才不会挤在一起
                     // 理财卡没有"计时"这回事，按钮整个不出
-                    if (dense && financeCents == null) {
+                    if (dense && !finance) {
                         Spacer(modifier = Modifier.weight(1f))
                         TimerCircleButton(
                             running = data.running,
@@ -1574,7 +1569,7 @@ private fun PlanFace(
                 }
 
                 // ── 底部计时状态栏（1×1 的按钮已并入数值行，这里不再重复） ──
-                if (!manageMode && !dense && financeCents == null) {
+                if (!manageMode && !dense && !finance) {
                     TimerBar(
                         running = data.running,
                         todaySec = todaySec,
@@ -1591,7 +1586,7 @@ private fun PlanFace(
                         modifier = Modifier.fillMaxWidth(),
                         onToggleTimer = onToggleTimer
                     )
-                } else if (!dense && financeCents == null) {
+                } else if (!dense && !finance) {
                     // 管理态隐藏了计时按钮，这里补上同样高度的占位，
                     // 让标题/数值/进度条留在原位，不会因为底部少了一块而被「挤走」
                     Spacer(

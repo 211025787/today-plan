@@ -39,7 +39,10 @@ data class CalendarPlanDayProgress(
     val percent: Int,
     val achieved: Boolean,
     val seconds: Long,
-    val goalCents: Long = 0
+    /** 计划的每日目标额度（分）；理财计划专用 */
+    val goalCents: Long = 0,
+    /** 当天实际记下的金额（分）；理财计划专用，和 [goalCents] 不是一回事 */
+    val amountCents: Long = 0
 )
 
 /**
@@ -128,19 +131,27 @@ object CalendarSummary {
      * @param secondsByPlan 计划 ID 到当日投入秒数的映射
      * @return 与输入顺序一致的计划独立进度列表
      */
-    fun dayPlans(plans: List<PlanEntity>, secondsByPlan: Map<Long, Long>): List<CalendarPlanDayProgress> {
+    fun dayPlans(
+        plans: List<PlanEntity>,
+        secondsByPlan: Map<Long, Long>,
+        amountByPlan: Map<Long, Long> = emptyMap(),
+        /** 当天记录里存的目标时长快照；缺的那天回落到计划当前目标 */
+        goalByPlan: Map<Long, Int> = emptyMap()
+    ): List<CalendarPlanDayProgress> {
         return plans.map { plan ->
             val seconds = secondsByPlan[plan.id]?.coerceAtLeast(0L) ?: 0L
+            val goalMinutes = goalByPlan[plan.id]?.takeIf { it > 0 } ?: plan.dailyGoalMinutes
             CalendarPlanDayProgress(
                 planId = plan.id,
                 title = plan.title,
                 icon = plan.icon,
                 category = PlanCategory.fromStorage(plan.category),
                 colorHex = plan.colorHex,
-                percent = progressPercent(plan.dailyGoalMinutes, seconds),
-                achieved = isAchieved(plan.dailyGoalMinutes, seconds),
+                percent = progressPercent(goalMinutes, seconds),
+                achieved = isAchieved(goalMinutes, seconds),
                 seconds = seconds,
-                goalCents = plan.dailyGoalCents
+                goalCents = plan.dailyGoalCents,
+                amountCents = amountByPlan[plan.id] ?: 0L
             )
         }
     }

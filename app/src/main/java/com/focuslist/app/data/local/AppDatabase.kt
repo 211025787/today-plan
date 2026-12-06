@@ -147,6 +147,26 @@ private val MIGRATION_8_9 = object : Migration(8, 9) {
 /**
  * v10 → v11：移除习惯打卡功能，直接删掉习惯与打卡两张表，其余数据保留。
  */
+private val MIGRATION_16_17 = object : Migration(16, 17) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // 每天记下"当时的目标"，改计划目标时只对今天起生效，历史完成度不被推翻
+        db.execSQL("ALTER TABLE plan_logs ADD COLUMN goalMinutes INTEGER NOT NULL DEFAULT 0")
+        // 已有记录一律按"此刻的目标"补上：此刻还没改过，所以这正是那几天的原目标
+        db.execSQL(
+            "UPDATE plan_logs SET goalMinutes = " +
+                "(SELECT dailyGoalMinutes FROM plans WHERE plans.id = plan_logs.planId)"
+        )
+    }
+}
+
+private val MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // 理财的「实际记了多少」原来没有地方存，只能借 dailyGoalCents 充当目标兼实际。
+        // 拆开：目标留在 plans 里，每天记的金额落到 plan_logs。
+        db.execSQL("ALTER TABLE plan_logs ADD COLUMN amountCents INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 private val MIGRATION_10_11 = object : Migration(10, 11) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("DROP TABLE IF EXISTS `habit_checks`")
@@ -244,7 +264,7 @@ private val MIGRATION_14_15 = object : Migration(14, 15) {
         TripStopEntity::class,
         TripLegEntity::class
     ],
-    version = 15,
+    version = 17,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -326,7 +346,9 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_11_12,
                         MIGRATION_12_13,
                         MIGRATION_13_14,
-                        MIGRATION_14_15
+                        MIGRATION_14_15,
+                        MIGRATION_15_16,
+                        MIGRATION_16_17
                     )
                     .fallbackToDestructiveMigration()
                     .build()

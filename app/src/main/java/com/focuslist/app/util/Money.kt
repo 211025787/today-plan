@@ -30,7 +30,8 @@ object Money {
         val value = cleaned.toBigDecimalOrNull() ?: return null
         val abs = value.abs().setScale(2, RoundingMode.HALF_UP)
         val cents = (abs * BigDecimal(100)).toLong()
-        if (cents <= 0L) return null
+        // 允许 0：理财计划可以设成「这一天不打算花/赚」，不该因为 0 就被判无效
+        if (cents < 0L) return null
         return if (negative) -cents else cents
     }
 

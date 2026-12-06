@@ -55,12 +55,14 @@ class CardBoardTest {
     }
 
     @Test
-    fun pack_leavesAlreadyPlacedCardsUntouched() {
+    fun pack_liftsPlacedCardToTopWithoutChangingColumn() {
+        // 手动摆在右侧中间的卡，上方空着就整理到前面 —— 但列不变，
+        // 不会为了「往上收」横跳到左边去
         val placed = card(1, 2, 2, x = 2, y = 3)
         val packed = CardBoard.pack(listOf(placed, card(2, 2, 2)))
         assertEquals(2, packed[0].x)
-        assertEquals(3, packed[0].y)
-        // 第一张手动卡占住右侧中间，第二张会补到左上
+        assertEquals(0, packed[0].y)
+        // 第二张没有位置，补到左上
         assertEquals(0, packed[1].x)
         assertEquals(0, packed[1].y)
     }
@@ -468,6 +470,57 @@ class CardBoardTest {
         assertEquals(2, result[3].y)
         assertEquals(2, result[2].x)
         assertEquals(3, result[2].y)
+    }
+
+    @Test
+    fun pack_matchesArrangeWhenOnlyAnchorMoved() {
+        // 松手只落库锚点、邻居一格不写：换到别的日期时那些卡按自己的老坐标重新排，
+        // 必须和当前日期预览到的那一版完全一致 —— 否则一松手卡片就会跳
+        val a = card(1, 2, 2, x = 0, y = 0)
+        val b = card(2, 2, 2, x = 2, y = 0)
+        val c = card(3, 2, 2, x = 0, y = 2)
+        val base = listOf(a, b, c)
+        val anchor = c.copy(x = 0, y = 0, z = 100)
+        val arranged = CardBoard.arrange(base, anchor)
+        val packed = CardBoard.pack(listOf(a, b, anchor))
+        val arrangedByKey = arranged.associateBy { it.key }
+        packed.forEach {
+            val expected = arrangedByKey.getValue(it.key)
+            assertEquals(
+                "卡片 ${it.key} 的位置应与拖动预览一致",
+                expected.x to expected.y,
+                it.x to it.y
+            )
+        }
+    }
+
+    @Test
+    fun pack_liftsWholeBoardToTopWhenNothingAtOrigin() {
+        // 某天只剩一张 y=2 的卡（上面那张只在别的日期出现）时，顶部不该空两行
+        val packed = CardBoard.pack(listOf(card(1, 2, 2, x = 0, y = 2)))
+        assertEquals(0, packed[0].y)
+    }
+
+    @Test
+    fun pack_compactsEachColumnIndependently() {
+        // 两张卡各占一列：压实后都贴顶，列的相对高低被抹平
+        val packed = CardBoard.pack(
+            listOf(card(1, 2, 2, x = 0, y = 4), card(2, 2, 2, x = 2, y = 6))
+        )
+        assertEquals(0, packed[0].x)
+        assertEquals(0, packed[0].y)
+        assertEquals(2, packed[1].x)
+        assertEquals(0, packed[1].y)
+    }
+
+    @Test
+    fun pack_compactsBelowWhenUpperCardOffsets() {
+        // 同一列上下两张：上面那张被压到顶，下面那张紧跟着只剩 2 行间距
+        val packed = CardBoard.pack(
+            listOf(card(1, 2, 2, x = 0, y = 2), card(2, 2, 2, x = 0, y = 5))
+        )
+        assertEquals(0, packed[0].y)
+        assertEquals(2, packed[1].y)
     }
 
     @Test

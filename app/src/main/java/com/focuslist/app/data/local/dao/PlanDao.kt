@@ -193,6 +193,17 @@ interface PlanDao {
     suspend fun setSeconds(planId: Long, date: Long, sec: Long, updatedAt: Long)
 
     /**
+     * 设置当日记账金额（理财计划：实际花了/赚了多少，与计划的目标额度分开存）。
+     *
+     * @param planId 计划 ID
+     * @param date 当天 0 点时间戳
+     * @param cents 金额（分，有符号）
+     * @param updatedAt 更新时间戳
+     */
+    @Query("UPDATE plan_logs SET amountCents = :cents, updatedAt = :updatedAt WHERE planId = :planId AND date = :date")
+    suspend fun setAmountCents(planId: Long, date: Long, cents: Long, updatedAt: Long)
+
+    /**
      * 按标题批量改名（用于旧示例计划的一次性更名）。
      *
      * @param oldTitle 旧标题

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,19 +20,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,8 +44,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -128,7 +135,14 @@ fun PlanInsightSheet(
     settingsStore: SettingsStore,
     onDismiss: () -> Unit,
     onTodayMinutesChange: (Int) -> Unit = {},
+    /** 今天实际记下的金额（分），理财计划专用 */
+    todayAmountCents: Long = 0L,
+    /** 当天记录里的目标时长快照；0 表示回落到计划当前目标 */
+    dayGoalMinutes: Int = 0,
+    /** 改「今天记了多少」 */
     onTodayAmountChange: (Long) -> Unit = {},
+    /** 改「每日目标额度」 */
+    onPlanAmountGoalChange: (Long) -> Unit = {},
     actions: List<PlanSheetAction> = emptyList(),
     hint: String? = null
 ) {
@@ -136,8 +150,9 @@ fun PlanInsightSheet(
     val planColor = parseThemeColor(plan.colorHex)
     // 理财看的是钱：这条弹层里所有「分钟 / 达标 / 连续」对它都没意义，
     // 只留头部、操作区和一条能拖着改的金额条
-    val moneyPlan = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE &&
-        plan.dailyGoalCents != 0L
+    // 只看分类，不看金额：额度可以被设成 0（这天不打算花/赚），
+    // 但 0 不该让这些计划"退回成按时长算"——那会把额度行换成分钟
+    val moneyPlan = PlanCategory.fromStorage(plan.category) == PlanCategory.FINANCE
     var logs by remember(plan.id) { mutableStateOf<List<PlanLogEntity>>(emptyList()) }
     var selectedDate by remember(plan.id) { mutableStateOf<Long?>(null) }
     // 今日进度条正在拖动时的草稿值：拖动时先本地即时跟手，松手再落库，
@@ -162,11 +177,14 @@ fun PlanInsightSheet(
         }
         map
     }
-    val insight = remember(daily, plan.dailyGoalMinutes, plan.startDate, plan.endDate, today) {
+    // 这一天的目标：优先取当天记录里的快照。改过计划目标之后，
+    // 从历史日期打开详情仍应显示当时的目标，而不是新的那个
+    val goalMinutesNow = dayGoalMinutes.takeIf { it > 0 } ?: plan.dailyGoalMinutes
+    val insight = remember(daily, goalMinutesNow, plan.startDate, plan.endDate, today) {
         PlanInsights.of(
             planStart = plan.startDate,
             planEnd = plan.endDate,
-            goalMinutes = plan.dailyGoalMinutes,
+            goalMinutes = goalMinutesNow,
             dailySeconds = daily,
             today = today
         )
@@ -175,17 +193,17 @@ fun PlanInsightSheet(
     val scope = rememberCoroutineScope()
     val weekKey = remember(today) { PlanCoach.weekStart(today) }
     var coachDismissed by remember(plan.id) { mutableStateOf(false) }
-    LaunchedEffect(plan.id, plan.dailyGoalMinutes, plan.weekdaysMask, plan.dayRule, logs) {
+    LaunchedEffect(plan.id, goalMinutesNow, plan.weekdaysMask, plan.dayRule, logs) {
         coachDismissed = settingsStore.isPlanCoachDismissed(plan.id, weekKey)
     }
     val coach = remember(plan, logs, today) { PlanCoach.suggest(plan, today, logs) }
 
     // 整体节奏：把「时间过了多少」与「目标完成多少」放在一起比
-    val pace = remember(daily, plan.dailyGoalMinutes, plan.startDate, plan.endDate, shownSeconds, today) {
+    val pace = remember(daily, goalMinutesNow, plan.startDate, plan.endDate, shownSeconds, today) {
         PlanPaces.of(
             planStart = plan.startDate,
             planEnd = plan.endDate,
-            goalMinutes = plan.dailyGoalMinutes,
+            goalMinutes = goalMinutesNow,
             totalSeconds = daily.values.sum(),
             today = today,
             activeTotalDays = PlanSchedule.countActive(plan),
@@ -202,17 +220,39 @@ fun PlanInsightSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            PlanHeader(plan = plan, color = planColor, money = moneyPlan)
+            PlanHeader(
+                plan = plan,
+                color = planColor,
+                money = moneyPlan,
+                goalMinutes = goalMinutesNow
+            )
             PlanActions(actions = actions, hint = hint)
             if (moneyPlan) {
-                // 理财：一条能拖着改的金额条，替代「今日时长」那一整套
+                // 「目标额度」和「今天记了多少」是两个数：
+                // 上面一行是计划的目标（这一批日期共用），下面一条拖的是今天这一笔
+                GoalAmountRow(
+                    plan = plan,
+                    color = planColor,
+                    onSave = onPlanAmountGoalChange
+                )
                 MoneyAmountBlock(
-                    cents = plan.dailyGoalCents,
+                    cents = todayAmountCents,
                     isRange = plan.startDate != plan.endDate,
                     color = planColor,
+                    label = "今天记了多少",
                     onCommit = onTodayAmountChange
                 )
             } else {
+                // 每日目标时长可以改：改的是这个计划本身，创建时那一批日期一起跟着变，
+                // 不是逐天调当天的进度
+                GoalMinutesRow(
+                    plan = plan,
+                    color = planColor,
+                    shownMinutes = goalMinutesNow,
+                    onSave = { minutes ->
+                        scope.launch { repository.save(plan.copy(dailyGoalMinutes = minutes)) }
+                    }
+                )
                 if (coach != null && !coachDismissed) {
                     CoachCard(
                         suggestion = coach,
@@ -269,7 +309,12 @@ fun PlanInsightSheet(
  * @param money 是否是金额型（理财）计划：这一行改成「支出 ¥200」而不是「每日 30 分钟」
  */
 @Composable
-private fun PlanHeader(plan: PlanEntity, color: Color, money: Boolean = false) {
+private fun PlanHeader(
+    plan: PlanEntity,
+    color: Color,
+    money: Boolean = false,
+    goalMinutes: Int = plan.dailyGoalMinutes
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             contentAlignment = Alignment.Center,
@@ -301,7 +346,7 @@ private fun PlanHeader(plan: PlanEntity, color: Color, money: Boolean = false) {
                         (if (plan.dailyGoalCents < 0) "支出 " else "收入 ") +
                             Money.format(kotlin.math.abs(plan.dailyGoalCents)).removePrefix("+")
                     } else {
-                        "每日 ${plan.dailyGoalMinutes} 分钟"
+                        "每日 ${goalMinutes} 分钟"
                     },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -312,7 +357,7 @@ private fun PlanHeader(plan: PlanEntity, color: Color, money: Boolean = false) {
 }
 
 /** 金额条的最小金额：再怎么拖也留 ¥1，0 会让这条计划退回「按时长」的口径。 */
-private const val MinAmountCents = 100L
+private const val MinAmountCents = 0L
 
 /**
  * 理财计划的「金额条」：一条能拖着改的条，替代时长的今日进度条。
@@ -333,11 +378,13 @@ private fun MoneyAmountBlock(
     cents: Long,
     isRange: Boolean,
     color: Color,
+    label: String = "金额",
     onCommit: (Long) -> Unit
 ) {
     val sign = if (cents < 0) -1L else 1L
     val current = kotlin.math.abs(cents).coerceAtLeast(MinAmountCents)
-    val maxCents = maxOf(MinAmountCents * 100L, current * 2L)
+    // 最小可以是 0（这天不打算花/赚），但轨道总长要给个保底，否则 0 元时除零
+    val maxCents = maxOf(100_00L, current * 2L)
     var draft by remember(cents) { mutableStateOf<Long?>(null) }
     val shown = draft ?: current
     val fraction = (shown.toFloat() / maxCents).coerceIn(0f, 1f)
@@ -346,7 +393,7 @@ private fun MoneyAmountBlock(
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "金额",
+                text = label,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f)
             )
@@ -922,5 +969,185 @@ private fun CoachCard(
                 TextButton(onClick = onApply) { Text(suggestion.actionLabel) }
             }
         }
+    }
+}
+/**
+ * 「每日目标」一行 + 修改弹窗。
+ *
+ * 改动落在 `plans.dailyGoalMinutes`，也就是**创建时那一批日期共用的目标**；
+ * 每日完成度是另一条线（在 [TodayProgress] 里拖），两者不能混。
+ *
+ * @param plan 当前计划
+ * @param color 计划主题色
+ * @param shownMinutes 这一行显示的目标（历史日期传当天快照）
+ * @param onSave 保存新的每日目标（分钟），从今天起生效
+ */
+@Composable
+private fun GoalMinutesRow(
+    plan: PlanEntity,
+    color: Color,
+    shownMinutes: Int,
+    onSave: (Int) -> Unit
+) {
+    var dialog by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("每日目标", style = MaterialTheme.typography.bodyMedium)
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = "${shownMinutes} 分钟",
+            style = MaterialTheme.typography.titleSmall,
+            color = color,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        TextButton(onClick = { dialog = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text("修改", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+
+    if (dialog) {
+        var draft by remember(shownMinutes) {
+            mutableFloatStateOf(shownMinutes.toFloat())
+        }
+        AlertDialog(
+            onDismissRequest = { dialog = false },
+            // 主题里的对话框底色是半透明的，压着下面一堆卡片看不清字，这里钉成不透视
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("每日目标时长") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "${draft.roundToInt()} 分钟",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = color
+                    )
+                    Slider(
+                        value = draft,
+                        onValueChange = { draft = (it / 5f).roundToInt() * 5f },
+                        valueRange = 5f..480f
+                    )
+                    Text(
+                        text = "改完从**今天起**生效：今天和以后按新目标算，之前的日期仍按各自当时的目标",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSave(draft.roundToInt())
+                    dialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { dialog = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+/**
+ * 理财计划的「每日目标额度」一行 + 修改弹窗。
+ *
+ * 这个数是**计划的目标**（创建时那一批日期共用），和「今天记了多少」是两回事：
+ * 改这里不会动今天已经记下的那笔账。
+ *
+ * @param plan 当前计划
+ * @param color 计划主题色
+ * @param onSave 保存新的目标金额（分，有符号）
+ */
+@Composable
+private fun GoalAmountRow(
+    plan: PlanEntity,
+    color: Color,
+    onSave: (Long) -> Unit
+) {
+    var dialog by remember { mutableStateOf(false) }
+    val expense = plan.dailyGoalCents <= 0
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("每日目标额度", style = MaterialTheme.typography.bodyMedium)
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = (if (expense) "支出 " else "收入 ") +
+                Money.compact(kotlin.math.abs(plan.dailyGoalCents)),
+            style = MaterialTheme.typography.titleSmall,
+            color = color,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        TextButton(onClick = { dialog = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text("修改", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+
+    if (dialog) {
+        var text by remember(plan.dailyGoalCents) {
+            mutableStateOf(
+                if (plan.dailyGoalCents == 0L) "" else
+                    (kotlin.math.abs(plan.dailyGoalCents) / 100.0).toString()
+            )
+        }
+        var isExpense by remember(plan.dailyGoalCents) { mutableStateOf(expense) }
+        AlertDialog(
+            onDismissRequest = { dialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("每日目标额度") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("支出" to true, "收入" to false).forEach { (label, exp) ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isExpense == exp) Color.White
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (isExpense == exp) color else Color.Transparent)
+                                    .clickable { isExpense = exp }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = text,
+                        onValueChange = { raw ->
+                            text = raw.filter { it.isDigit() || it == '.' }.take(10)
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.headlineSmall.copy(color = color),
+                        cursorBrush = SolidColor(color),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        decorationBox = { inner ->
+                            Box(modifier = Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                if (text.isEmpty()) {
+                                    Text("0", style = MaterialTheme.typography.headlineSmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+                                }
+                                inner()
+                            }
+                        }
+                    )
+                    Text(
+                        text = "这一批日期共用这个目标；今天记了多少在下面那条上改",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cents = Money.parseCents(text.ifBlank { "0" }, isExpense) ?: 0L
+                    onSave(cents)
+                    dialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { dialog = false }) { Text("取消") }
+            }
+        )
     }
 }

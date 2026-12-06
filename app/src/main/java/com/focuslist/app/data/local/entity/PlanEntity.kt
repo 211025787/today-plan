@@ -73,5 +73,19 @@ data class PlanLogEntity(
     val planId: Long,
     val date: Long,
     val accumulatedSec: Long = 0,
+    /**
+     * 那一天记下的金额（分，有符号：负=支出、正=收入）。
+     *
+     * 和 [PlanEntity.dailyGoalCents] 不是一回事：那个是「打算花/赚多少」的**目标**，
+     * 这个是「实际记了多少」。理财卡主数值看的是这个，目标只写在下面一行。
+     */
+    val amountCents: Long = 0,
+    /**
+     * 那一天的**目标时长快照**（分钟），落库时点记下当时的 [PlanEntity.dailyGoalMinutes]。
+     *
+     * 之后把计划目标从 30 改成 60，历史那几天仍然按 30 判定，
+     * 不会因为改了目标就把以前的达标记录一起推翻。
+     */
+    val goalMinutes: Int = 0,
     val updatedAt: Long = System.currentTimeMillis()
 )

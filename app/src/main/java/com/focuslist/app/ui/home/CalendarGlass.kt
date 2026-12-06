@@ -402,13 +402,16 @@ internal fun CalendarGlassDayCell(
     plans: List<PlanEntity>,
     trips: List<TripEntity>,
     secondsByPlan: Map<Long, Long>,
+    amountByPlan: Map<Long, Long> = emptyMap(),
+    /** 当天记录里的目标时长快照 */
+    goalByPlan: Map<Long, Int> = emptyMap(),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dark = LocalIsDarkTheme.current
     val scheme = MaterialTheme.colorScheme
-    val planProgresses = remember(plans, secondsByPlan) {
-        CalendarSummary.dayPlans(plans, secondsByPlan)
+    val planProgresses = remember(plans, secondsByPlan, amountByPlan, goalByPlan) {
+        CalendarSummary.dayPlans(plans, secondsByPlan, amountByPlan, goalByPlan)
     }
     val dayNumber = remember(dayStart) {
         Calendar.getInstance().apply { timeInMillis = dayStart }.get(Calendar.DAY_OF_MONTH)
@@ -660,10 +663,14 @@ private fun DayPlanLabel(
         )
         // 行尾：普通计划是当日完成率，理财计划是金额本身
         //（理财不按时长算，写个 0% 毫无意义；这里直接把 -¥200 / +¥300 摆出来）
-        val financeGoal = progress.category == PlanCategory.FINANCE && progress.goalCents != 0L
+        // 理财行尾摆的是**当天实际记了多少**，不是计划目标：目标和"今天花了多少"
+        // 是两个数，格子这么窄，只能放更有信息量的那一个
+        val financeGoal = progress.category == PlanCategory.FINANCE
         Text(
             text = if (financeGoal) {
-                Money.format(progress.goalCents, grouped = false)
+                // 金额为 0 时别写成「+¥0」：格子窄，那个加号会被误读成"收入"
+                if (progress.amountCents == 0L) "¥0"
+                else Money.format(progress.amountCents, grouped = false)
             } else {
                 progress.percent.toString()
             },

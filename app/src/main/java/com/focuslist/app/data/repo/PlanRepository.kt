@@ -341,11 +341,46 @@ class PlanRepository(private val planDao: PlanDao) {
         }
         val today = DateUtils.startOfDay(System.currentTimeMillis())
         val now = System.currentTimeMillis()
-        // 先确保当天行存在，再原子累加
+        // 先确保当天行存在，再原子累加；建行时把"此刻的目标"记下来
         if (planDao.getLog(planId, today) == null) {
-            planDao.insertLog(PlanLogEntity(planId = planId, date = today, accumulatedSec = 0, updatedAt = now))
+            val goal = planDao.getById(planId)?.dailyGoalMinutes ?: 0
+            planDao.insertLog(
+                PlanLogEntity(
+                    planId = planId, date = today, accumulatedSec = 0,
+                    goalMinutes = goal, updatedAt = now
+                )
+            )
         }
         planDao.addSeconds(planId, today, deltaSec, now)
+    }
+
+    /**
+     * 理财计划当天实际记下的金额（分，有符号）。与计划的目标额度是两回事。
+     *
+     * @param planId 计划 ID
+     * @return 已记金额；无记录返回 0
+     */
+    suspend fun getTodayAmountCents(planId: Long): Long {
+        val today = DateUtils.startOfDay(System.currentTimeMillis())
+        return planDao.getLog(planId, today)?.amountCents ?: 0L
+    }
+
+    /**
+     * 设置理财计划当天实际记下的金额。
+     *
+     * @param planId 计划 ID
+     * @param cents 金额（分，有符号：负=支出）
+     */
+    suspend fun setTodayAmountCents(planId: Long, cents: Long) {
+        val today = DateUtils.startOfDay(System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        if (planDao.getLog(planId, today) == null) {
+            planDao.insertLog(
+                PlanLogEntity(planId = planId, date = today, amountCents = cents, updatedAt = now)
+            )
+        } else {
+            planDao.setAmountCents(planId, today, cents, now)
+        }
     }
 
     /**
@@ -360,7 +395,13 @@ class PlanRepository(private val planDao: PlanDao) {
         val now = System.currentTimeMillis()
         // 当天行不存在时直接以目标值建行，存在则覆盖
         if (planDao.getLog(planId, today) == null) {
-            planDao.insertLog(PlanLogEntity(planId = planId, date = today, accumulatedSec = safeSec, updatedAt = now))
+            val goal = planDao.getById(planId)?.dailyGoalMinutes ?: 0
+            planDao.insertLog(
+                PlanLogEntity(
+                    planId = planId, date = today, accumulatedSec = safeSec,
+                    goalMinutes = goal, updatedAt = now
+                )
+            )
         } else {
             planDao.setSeconds(planId, today, safeSec, now)
         }

@@ -16,6 +16,7 @@ import kotlin.math.roundToInt
  * @property rows 占用行数（1-4）
  * @property x 左上角列（0 起）；-1 表示未摆放
  * @property y 左上角行（0 起）；-1 表示未摆放
+ * @property z 最近一次手动挪动的时间戳；越大越新。落位冲突时新的赢（它才是用户刚放下的那张）
  */
 data class CardBox(
     val key: Long,
@@ -23,7 +24,8 @@ data class CardBox(
     val cols: Int,
     val rows: Int,
     val x: Int = -1,
-    val y: Int = -1
+    val y: Int = -1,
+    val z: Long = 0L
 )
 
 /**
@@ -77,13 +79,22 @@ object CardBoard {
     }
 
     /**
-     * 给没有任何手动位置的卡片补位。
+     * 把数据库里的占位整理成当天可直接绘制的一版布局。
      *
-     * 先铺所有已经手动摆放的卡，再按输入顺序逐张找「最上面、最左边」的空位：
-     * 这样旧数据第一次打开时的默认排版也是稳定的，之后写入数据库就不会再变。
+     * 卡片坐标是**全局**存的（一张计划只有一份 cardX/cardY），但每天看到的卡片集合不同。
+     * 一张只在今天执行的计划被拖到第一格时，被挤开的邻居**不能**把让位后的坐标写回库——
+     * 那些坐标是「这张卡在」时算出来的，换到没有它的日期就成了空洞（「第一个位置空着」）。
+     * 所以松手只落库锚点、邻居保留原位，由这里的 pack 在**视图**里让位：
      *
-     * @param cards 全部卡片
-     * @return 每张卡片都带合法 x/y 的列表（顺序与输入一致）
+     * 1. 未摆放（x/y 为 -1）的卡先按「最上、最左」补位（补位结果会被写回，从此有固定位置）；
+     * 2. 全部卡片按「最近挪过的先落位，其余先上后下、先左后右」逐张处理：
+     *    自己家还空着就原地不动；被压到的从顶部按行扫描落进第一个放得下的空位。
+     *
+     * 落位规则与 [arrange] 完全相同，所以拖动时预览到的那一版，松手后每天画出来的就是同一版；
+     * 最后再跑一遍 [compactUp]：把「今天没有那张卡」留下的空洞收掉，卡片一律从顶上排下来。
+     *
+     * @param cards 全部卡片（数据库原样坐标，允许互相重叠）
+     * @return 每张卡片都带合法 x/y、互不重叠、且垂直方向不留空洞的列表（顺序与输入一致）
      */
     fun pack(cards: List<CardBox>): List<CardBox> {
         if (cards.isEmpty()) return emptyList()
@@ -111,8 +122,6 @@ object CardBoard {
             }
         }
 
-        val result = normalized.toMutableList()
-
         // 先占住用户手动摆好的位置，补位时才不会压上去
         normalized.forEach { card ->
             if (card.x >= 0 && card.y >= 0) {
@@ -120,8 +129,10 @@ object CardBoard {
             }
         }
 
-        normalized.forEachIndexed { index, card ->
-            if (card.x >= 0 && card.y >= 0) return@forEachIndexed
+        // 未摆放的卡：按输入顺序逐张找「最上面、最左边」的空位。
+        // 这样旧数据第一次打开时的默认排版也是稳定的，之后写入数据库就不会再变。
+        val seeded = normalized.map { card ->
+            if (card.x >= 0 && card.y >= 0) return@map card
             var placedX = 0
             var placedY = 0
             var found = false
@@ -138,27 +149,53 @@ object CardBoard {
                 }
                 if (!found) y++
             }
-            result[index] = card.copy(x = placedX, y = placedY)
             occupy(placedX, placedY, card.cols, card.rows)
+            card.copy(x = placedX, y = placedY)
         }
 
-        // 最后再保证一次「整块板子不重叠」：历史数据里可能有两张卡被摆在同一个格子上
-        // （旧版本允许手工叠放），那会让后面的每次整理都拿一个已经重叠的局面去算。
-        // 这里按顺序把后到的卡往下让，输出的布局永远不重叠。
-        val settled = ArrayList<CardBox>(result.size)
-        result.forEach { card ->
-            var y = card.y
-            while (true) {
-                val candidate = card.copy(y = y)
-                val hits = settled.filter { overlaps(candidate, it) }
-                if (hits.isEmpty()) {
-                    settled.add(candidate)
-                    return@forEach
+        // 落位顺序：最近挪过的（z 大）先——它才是用户刚放下的那张，冲突时必须它赢；
+        // 其余先上后下、先左后右；补位的卡排在已有位置的卡之后。
+        val order = seeded.indices.sortedWith(
+            compareByDescending<Int> { seeded[it].z }
+                .thenBy { if (normalized[it].x < 0 || normalized[it].y < 0) 1 else 0 }
+                .thenBy { seeded[it].y }
+                .thenBy { seeded[it].x }
+        )
+        val placed = LinkedHashMap<Pair<Boolean, Long>, CardBox>()
+        settleInto(placed, seeded, order)
+        // 最后收掉垂直空洞：坐标是全局存的，一张只在今天执行的卡被拖到第一格之后，
+        // 换到「没有它」的日期，下面那些卡的 y 还是当初给它让位时算的值 ——
+        // 前面就空出一块。压紧之后每个日期看到的都是「从顶上排下来」的一版
+        return compactUp(seeded.map { placed[it.trip to it.key] ?: it })
+    }
+
+    /**
+     * 往上压实：每张卡在自己的列里尽量往上靠，把「今天没有那张卡」留下的空洞收掉。
+     *
+     * 只动 y、不动 x，左右关系一格不变；处理顺序是先上后下，
+     * 已经压好的卡不会再被后面的卡推下去。用户拖到下面的卡，只要上方确实空着，
+     * 就会被整理到前面 —— 这正是「前面有空缺时应该自动整理到前面」。
+     *
+     * @param cards 已互不重叠的布局
+     * @return 互不重叠、且每张卡都顶到上方最近一张卡下的布局，顺序与输入一致
+     */
+    fun compactUp(cards: List<CardBox>): List<CardBox> {
+        if (cards.isEmpty()) return cards
+        val result = cards.toMutableList()
+        val order = result.indices.sortedWith(compareBy({ result[it].y }, { result[it].x }))
+        order.forEach { index ->
+            var y = result[index].y.coerceAtLeast(0)
+            while (y > 0) {
+                val candidate = result[index].copy(y = y - 1)
+                val blocked = result.indices.any { other ->
+                    other != index && overlaps(candidate, result[other])
                 }
-                y = hits.maxOf { it.y + it.rows }
+                if (blocked) break
+                y--
             }
+            result[index] = result[index].copy(y = y)
         }
-        return settled
+        return result
     }
 
     /**
@@ -357,6 +394,24 @@ object CardBoard {
             .filter { (cards[it].trip to cards[it].key) != anchorId }
             .sortedWith(compareBy({ cards[it].y }, { cards[it].x }))
 
+        settleInto(placed, cards, order)
+        return cards.map { placed[it.trip to it.key] ?: it }
+    }
+
+    /**
+     * 按 [order] 逐张落位到 [placed]：自己家还空着就不动，否则从顶部按行扫描落进
+     * 第一个放得下的空位。未摆放（x/y 为 -1）的卡没有家，直接走扫描。
+     * [pack] 与 [arrange] 共用这一套规则，两边的局面才对得上。
+     *
+     * @param placed 已落位的卡（可预先钉住锚点），原地追加
+     * @param cards 全部卡片
+     * @param order 处理顺序（卡片下标）
+     */
+    private fun settleInto(
+        placed: LinkedHashMap<Pair<Boolean, Long>, CardBox>,
+        cards: List<CardBox>,
+        order: List<Int>
+    ) {
         order.forEach { index ->
             val base = normalize(cards[index])
             val home = base.copy(
@@ -364,7 +419,7 @@ object CardBoard {
                 y = base.y.coerceAtLeast(0)
             )
             // 自己家还空着就不动：「挪一张卡到空白处，别的卡不动」由这句保证
-            if (placed.values.none { overlaps(home, it) }) {
+            if (base.x >= 0 && base.y >= 0 && placed.values.none { overlaps(home, it) }) {
                 placed[base.trip to base.key] = home
                 return@forEach
             }
@@ -389,6 +444,5 @@ object CardBoard {
             }
             placed[base.trip to base.key] = spot!!
         }
-        return cards.map { placed[it.trip to it.key] ?: it }
     }
 }

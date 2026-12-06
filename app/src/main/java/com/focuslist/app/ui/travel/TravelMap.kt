@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -334,6 +335,10 @@ class TravelMapState(
  * 之所以不用第三方地图 SDK：项目要求零第三方地图依赖、可离线降级，
  * 而 Compose Canvas 足够画出「路线 + 标签 + 编号标记」这套旅行图。
  *
+ * 路线按交通方式配色；同一方式有多段时再按位次分档（原色 / 浅一档 / 深一档），
+ * 并向行进方向一侧错开一点——去程回程走同一条路也能看出是两条线，
+ * 标签之间也做了一层防重叠，不会一枚盖一枚。
+ *
  * @param plan 当前行程
  * @param color 行程主题色
  * @param state 相机状态
@@ -351,6 +356,7 @@ fun TravelMap(
     color: Color,
     state: TravelMapState,
     tiles: TravelTileStore,
+    layer: MapLayer,
     picking: Boolean,
     bottomInset: Dp,
     onStopClick: (TripStopEntity) -> Unit,
@@ -393,6 +399,13 @@ fun TravelMap(
             points.map { Gcj02.fromWgs(it.lat, it.lon) }
         }
     }
+    // 同方式路线的位次：配色按位次分档（原色 / 浅 / 深），同方式 ≥ 2 段时每段再向行进方向一侧错开。
+    // 全是高铁的行程里去程回程叠在同一条线上，光靠一种颜色根本看不出是两段
+    val legRanks = remember(pairLegs) {
+        TravelPlanGeometry.legRanks(pairLegs.map { leg -> leg?.let { TravelMode.of(it.mode) } })
+    }
+    /** 同方式路线多段时，每段向行进方向一侧错开的距离（像素） */
+    val legSideOffsetPx = with(density) { 2.5.dp.toPx() }
 
     val stopLabelStyle = remember(onSurface) {
         TextStyle(color = onSurface, fontSize = 10.sp, fontWeight = FontWeight.Medium)
@@ -432,12 +445,14 @@ fun TravelMap(
                 leg.durationMinutes > 0 -> TravelFormat.duration(leg.durationMinutes)
                 else -> "时长待定"
             }
-            val text = if (leg == null) "＋ 选择交通方式" else "${mode.emoji} ${mode.label} $duration"
+            // 线上只留图标 + 时长：交通方式的中文（驾车/高铁/飞机）在图上太占地方，
+            // 真要看名字，点一下这段线，编辑面板里有
+            val text = if (leg == null) "＋ 选择交通方式" else "${mode.emoji} $duration"
             measurer.measure(AnnotatedString(text), legLabelStyle)
         }
     }
-    val attribution = remember(attributionStyle, measurer) {
-        measurer.measure(AnnotatedString(TravelTiles.ATTRIBUTION), attributionStyle)
+    val attribution = remember(attributionStyle, measurer, layer) {
+        measurer.measure(AnnotatedString(TravelTiles.attribution(layer)), attributionStyle)
     }
 
     val tileFilter = remember(dark) {
@@ -448,14 +463,15 @@ fun TravelMap(
     val tileRefs = remember(state.zoom, state.centerLat, state.centerLon, state.viewSize) {
         state.visibleTiles()
     }
-    LaunchedEffect(tileRefs, tiles) {
+    LaunchedEffect(tileRefs, tiles, layer) {
         if (tileRefs.isEmpty()) return@LaunchedEffect
-        tiles.setVisible(tileRefs.mapTo(HashSet()) { it.key })
+        // 可见集合按「图层/z/x/y」登记：切换图层时旧图层的瓦片才会被当作不可见清出内存
+        tiles.setVisible(tileRefs.mapTo(HashSet()) { tiles.keyOf(layer, it.z, it.x, it.y) })
         // 手指还在快速拖动时先不请求，停下来再加载，省流量也省电
         delay(90)
         tileRefs.chunked(6).forEach { chunk ->
             coroutineScope {
-                chunk.map { ref -> async { tiles.load(ref.z, ref.x, ref.y) } }.awaitAll()
+                chunk.map { ref -> async { tiles.load(layer, ref.z, ref.x, ref.y) } }.awaitAll()
             }
         }
     }
@@ -490,6 +506,16 @@ fun TravelMap(
         return result
     }
 
+    /**
+     * 第 index 段路线的屏幕折线：投影后按位次向行进方向一侧错开。
+     * 绘制、标签、点击热区都用这一份，三处才对得上。
+     */
+    fun legScreenLine(index: Int): List<Offset> {
+        val raw = legsGcj[index].map { state.project(it.lat, it.lon) }
+        val rank = legRanks.getOrNull(index) ?: return raw
+        return if (rank.count >= 2) TravelPlanGeometry.offsetPolyline(raw, legSideOffsetPx) else raw
+    }
+
     val tapHandler by rememberUpdatedState<(Offset) -> Unit> { point ->
         val stopRadius = with(density) { 18.dp.toPx() }
         val chipTopOffset = with(density) { 10.dp.toPx() }
@@ -511,8 +537,7 @@ fun TravelMap(
         }
         val legRadius = with(density) { 18.dp.toPx() }
         val hitLeg = legsGcj.indices.firstOrNull { index ->
-            val line = legsGcj[index].map { state.project(it.lat, it.lon) }
-            TravelPlanGeometry.distanceToPolyline(point, line) <= legRadius
+            TravelPlanGeometry.distanceToPolyline(point, legScreenLine(index)) <= legRadius
         }
         if (hitLeg != null) {
             onLegClick(hitLeg)
@@ -564,7 +589,7 @@ fun TravelMap(
 
             // 瓦片
             tileRefs.forEach { ref ->
-                val image = tiles.images[ref.key] ?: return@forEach
+                val image = tiles.images[tiles.keyOf(layer, ref.z, ref.x, ref.y)] ?: return@forEach
                 drawImage(
                     image = image,
                     dstOffset = IntOffset(ref.left.roundToInt(), ref.top.roundToInt()),
@@ -585,18 +610,20 @@ fun TravelMap(
             // 路线：先描一圈浅色外发光，再画主色（飞机 / 火车用虚线段区分）
             legsGcj.forEachIndexed { index, gcjPoints ->
                 if (gcjPoints.size < 2) return@forEachIndexed
-                val screen = gcjPoints.map { state.project(it.lat, it.lon) }
+                val screen = legScreenLine(index)
                 val path = Path().apply {
                     moveTo(screen.first().x, screen.first().y)
                     for (i in 1 until screen.size) lineTo(screen[i].x, screen[i].y)
                 }
                 val leg = pairLegs.getOrNull(index)
                 val mode = TravelMode.of(leg?.mode)
-                // 每段路线按交通方式独立配色，语义清晰且天然多彩；未设置交通时用中性灰
+                // 每段路线按交通方式配色，语义清晰且天然多彩；未设置交通时用中性灰。
+                // 同一方式有多段时再按位次分档（原色 / 浅一档 / 深一档）：
+                // 两段高铁一深一浅，叠在一起也看得出是两条线，而不是一条画粗了
                 val lineColor = if (leg == null) {
                     onSurfaceVariant.copy(alpha = 0.55f)
                 } else {
-                    legColorOf(mode)
+                    legShade(legColorOf(mode), legRanks.getOrNull(index)?.rank ?: 0)
                 }
                 val effect = when {
                     leg == null -> PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))
@@ -618,16 +645,29 @@ fun TravelMap(
                 )
             }
 
-            // 路线标签：交通方式 + 时长，压在线段中点
+            // 路线标签：交通方式 + 时长，压在线段中点。
+            // 两条线挤在一处时中点也挨着，标签会一枚盖一枚：按先后顺序做矩形碰撞，
+            // 压到的沿自己那条线上下挪（1/3、2/3、1/4、3/4…），挪不开再压着画
+            val legLabelBoxes = ArrayList<Rect>()
             legsGcj.forEachIndexed { index, gcjPoints ->
                 if (gcjPoints.size < 2) return@forEachIndexed
                 val layout = legLabels.getOrNull(index) ?: return@forEachIndexed
-                val screen = gcjPoints.map { state.project(it.lat, it.lon) }
-                val anchor = TravelPlanGeometry.screenMidpoint(screen) ?: return@forEachIndexed
+                val screen = legScreenLine(index)
+                val midpoint = TravelPlanGeometry.screenMidpoint(screen) ?: return@forEachIndexed
                 val chipW = layout.size.width + 16.dp.toPx()
                 val chipH = layout.size.height + 9.dp.toPx()
-                if (anchor.x < -chipW || anchor.x > size.width + chipW) return@forEachIndexed
-                if (anchor.y < -chipH || anchor.y > size.height + chipH) return@forEachIndexed
+                if (midpoint.x < -chipW || midpoint.x > size.width + chipW) return@forEachIndexed
+                if (midpoint.y < -chipH || midpoint.y > size.height + chipH) return@forEachIndexed
+                var placed: Offset? = null
+                for (t in LEG_LABEL_FRACTIONS) {
+                    val p = TravelPlanGeometry.pointAtFraction(screen, t) ?: continue
+                    val box = Rect(p.x - chipW / 2f, p.y - chipH / 2f, p.x + chipW / 2f, p.y + chipH / 2f)
+                    if (legLabelBoxes.any { it.overlaps(box) }) continue
+                    legLabelBoxes += box
+                    placed = p
+                    break
+                }
+                val anchor = placed ?: midpoint
                 val topLeft = Offset(anchor.x - chipW / 2f, anchor.y - chipH / 2f)
                 drawRoundRect(
                     color = surface.copy(alpha = if (dark) 0.88f else 0.93f),
@@ -826,3 +866,30 @@ private fun legColorOf(mode: TravelMode): Color = when (mode) {
     TravelMode.WALK -> Color(0xFF6D4C41)
     TravelMode.OTHER -> Color(0xFF757575)
 }
+
+/**
+ * 同一交通方式的第 [rank] 段路线在方式色基础上的分档：
+ * 第 0 段原色、第 1 段浅一档（提亮、稍降饱和）、第 2 段深一档，之后循环。
+ * 只动明度和饱和、不动色相，所以「蓝 = 高铁」「橙 = 驾车」这类语义不会乱；
+ * 隔了三段撞回同一档的两段线，靠行进方向一侧的平行错开照样分得开。
+ *
+ * @param base 该交通方式的基础色
+ * @param rank 同方式里的位次（从 0 起）
+ * @return 分档后的颜色
+ */
+private fun legShade(base: Color, rank: Int): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(base.toArgb(), hsv)
+    when (rank % 3) {
+        1 -> {
+            hsv[1] = (hsv[1] * 0.70f).coerceIn(0f, 1f)
+            hsv[2] = (hsv[2] + (1f - hsv[2]) * 0.30f).coerceIn(0f, 1f)
+        }
+        2 -> hsv[2] = (hsv[2] * 0.72f).coerceIn(0f, 1f)
+        else -> Unit
+    }
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+/** 路线标签候选位置（弧长比例）：中点优先，压到别的标签就依次往两边挪 */
+private val LEG_LABEL_FRACTIONS = floatArrayOf(0.5f, 0.36f, 0.64f, 0.24f, 0.76f, 0.12f, 0.88f)

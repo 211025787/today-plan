@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 
 import androidx.compose.runtime.Composable
@@ -108,8 +109,8 @@ enum class Destinations(val route: String, val label: String, val icon: ImageVec
     /** 专注页 */
     FOCUS("focus", "专注", Icons.Default.CheckCircle),
 
-    /** 我的页 */
-    MINE("mine", "我的", Icons.Default.Person)
+    /** 设置页（原来叫「我的」，图标也用的头像；这页其实是设置，图标与文案一起改成齿轮 / 设置） */
+    MINE("mine", "设置", Icons.Default.Settings)
 }
 
 /** 旅游规划页路由与参数名 */
